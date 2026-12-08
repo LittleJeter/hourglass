@@ -1,0 +1,21 @@
+id: HG-DET-010
+name: Audit Trail Tampering Regardless of Active Lease
+description: Fires whenever CloudTrail logging or GuardDuty detectors are stopped, deleted, or weakened—even if the caller holds an active administrative JIT lease.
+severity: critical
+enabled_by_default: true
+mitre_attack:
+  tactic: Defense Evasion
+  technique_id: T1562.008
+  technique_name: "Impair Defenses: Disable or Modify Cloud Logs"
+match:
+  action_patterns:
+    - "cloudtrail:StopLogging"
+    - "cloudtrail:DeleteTrail"
+    - "cloudtrail:UpdateTrail"
+    - "guardduty:DeleteDetector"
+rationale: No temporary maintenance or break-glass lease legitimately justifies disabling organization audit trails; JIT leases must never whitelist anti-forensic actions.
+false_positives:
+  - Decommissioning a non-production sandbox trail (should still require explicit SOC sign-off)
+response_steps:
+  - Re-enable CloudTrail logging immediately (aws cloudtrail start-logging) and emergency-revoke the caller's active lease.
+  - Preserve secondary Organization CloudTrail logs and investigate all API calls made during the blind window.

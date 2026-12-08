@@ -1,0 +1,16 @@
+rule_id: HG-DET-009
+cases:
+  - name: shadow_call_missing_mfa_telemetry_triggers
+    should_match: true
+    event:
+      verdict: UNAPPROVED_SHADOW_ADMIN
+      action: kms:Decrypt
+      mfa_authenticated: null
+      context_assurance: unverified_context
+  - name: shadow_call_with_verified_mfa_excluded
+    should_match: false
+    event:
+      verdict: UNAPPROVED_SHADOW_ADMIN
+      action: kms:Decrypt
+      mfa_authenticated: true
+      context_assurance: verified

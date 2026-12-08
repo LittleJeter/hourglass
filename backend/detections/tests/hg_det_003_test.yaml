@@ -1,0 +1,14 @@
+rule_id: HG-DET-003
+cases:
+  - name: scope_escape_to_pii_table_triggers
+    should_match: true
+    event:
+      verdict: SCOPE_VIOLATION
+      action: dynamodb:Scan
+      delta_seconds: 0
+  - name: in_scope_dynamodb_query_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: dynamodb:Query
+      delta_seconds: 0

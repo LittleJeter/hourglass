@@ -1,0 +1,14 @@
+rule_id: HG-DET-008
+cases:
+  - name: post_expiry_rds_snapshot_triggers
+    should_match: true
+    event:
+      verdict: POST_EXPIRY_DRIFT
+      action: rds:CreateDBSnapshot
+      delta_seconds: 840
+  - name: covered_rds_snapshot_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: rds:CreateDBSnapshot
+      delta_seconds: 0

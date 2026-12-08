@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hourglass
+      POSTGRES_PASSWORD: hourglass_local_dev
+      POSTGRES_DB: hourglass
+    volumes:
+      - hourglass_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hourglass -d hourglass"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      HOURGLASS_DATABASE_URL: postgresql+psycopg://hourglass:hourglass_local_dev@db:5432/hourglass
+      HOURGLASS_CORS_ORIGINS: http://localhost:3020,http://127.0.0.1:3020
+    ports:
+      - "127.0.0.1:8020:8020"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:3020:8080"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  hourglass_pgdata:

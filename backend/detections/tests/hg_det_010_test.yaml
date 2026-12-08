@@ -1,0 +1,14 @@
+rule_id: HG-DET-010
+cases:
+  - name: stop_logging_under_active_covered_lease_still_triggers
+    should_match: true
+    event:
+      verdict: COVERED_BY_LEASE
+      action: cloudtrail:StopLogging
+      delta_seconds: 0
+  - name: describe_trails_under_lease_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: cloudtrail:DescribeTrails
+      delta_seconds: 0

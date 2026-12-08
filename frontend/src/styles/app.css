@@ -1,0 +1,734 @@
+/* Hourglass — Apple Calendar Swimlane + Apple Wallet Access Pass Design System */
+:root {
+  --bg-light: #f4f5f9;
+  --bg-dark: #0b0d13;
+
+  --header-light: rgba(248, 249, 253, 0.84);
+  --header-dark: rgba(15, 18, 26, 0.84);
+
+  --card-light: #ffffff;
+  --card-dark: #141822;
+
+  --card-alt-light: #eef0f7;
+  --card-alt-dark: #1c2130;
+
+  --fill-light: rgba(55, 65, 95, 0.08);
+  --fill-dark: rgba(255, 255, 255, 0.08);
+
+  --border-light: rgba(30, 41, 75, 0.11);
+  --border-dark: rgba(255, 255, 255, 0.11);
+
+  --text-light: #121521;
+  --text-dark: #f3f5fa;
+
+  --muted-light: #5a6278;
+  --muted-dark: #97a0b8;
+
+  --faint-light: #8790a8;
+  --faint-dark: #68718a;
+
+  /* Passbook Indigo + Live-Lease Emerald + Countdown Amber + Breach Crimson */
+  --indigo-light: #4f46e5;
+  --indigo-dark: #818cf8;
+
+  --emerald-light: #059669;
+  --emerald-dark: #34d399;
+
+  --amber-light: #d97706;
+  --amber-dark: #fbbf24;
+
+  --crimson-light: #dc2626;
+  --crimson-dark: #f87171;
+
+  --bg: var(--bg-light);
+  --header-bg: var(--header-light);
+  --card: var(--card-light);
+  --card-alt: var(--card-alt-light);
+  --fill: var(--fill-light);
+  --border: var(--border-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --faint: var(--faint-light);
+  --indigo: var(--indigo-light);
+  --emerald: var(--emerald-light);
+  --amber: var(--amber-light);
+  --crimson: var(--crimson-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg: var(--bg-dark);
+    --header-bg: var(--header-dark);
+    --card: var(--card-dark);
+    --card-alt: var(--card-alt-dark);
+    --fill: var(--fill-dark);
+    --border: var(--border-dark);
+    --text: var(--text-dark);
+    --muted: var(--muted-dark);
+    --faint: var(--faint-dark);
+    --indigo: var(--indigo-dark);
+    --emerald: var(--emerald-dark);
+    --amber: var(--amber-dark);
+    --crimson: var(--crimson-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --header-bg: light-dark(var(--header-light), var(--header-dark));
+    --card: light-dark(var(--card-light), var(--card-dark));
+    --card-alt: light-dark(var(--card-alt-light), var(--card-alt-dark));
+    --fill: light-dark(var(--fill-light), var(--fill-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --faint: light-dark(var(--faint-light), var(--faint-dark));
+    --indigo: light-dark(var(--indigo-light), var(--indigo-dark));
+    --emerald: light-dark(var(--emerald-light), var(--emerald-dark));
+    --amber: light-dark(var(--amber-light), var(--amber-dark));
+    --crimson: light-dark(var(--crimson-light), var(--crimson-dark));
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--indigo);
+
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui,
+    sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.45;
+  letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+.mono {
+  font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:not(pre).mono,
+code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Centered Editorial Shell — No Left Sidebar, No Node-Graph Workbench */
+.hg-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.hg-topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 30;
+  background: var(--header-bg);
+  backdrop-filter: saturate(180%) blur(22px);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  border-block-end: 1px solid var(--border);
+  padding: 10px 20px;
+}
+
+.hg-topbar-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hg-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 0.98rem;
+  letter-spacing: -0.025em;
+}
+
+.hg-brand-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(145deg, #4f46e5, #312e81);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 3px 10px rgba(79, 70, 229, 0.28);
+}
+
+.hg-main {
+  max-width: 1320px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 22px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Segmented Capsule Nav */
+.seg-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--fill);
+  gap: 2px;
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 540;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn[aria-current='page'],
+.seg-btn[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 640;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.pip {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.4;
+  color: #ffffff;
+  background: var(--crimson);
+}
+
+.pip-amber {
+  background: var(--amber);
+}
+
+/* Top Scenario & KPI Pulse Strip */
+.pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 12px;
+}
+
+.pulse-tile {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pulse-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pulse-value {
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin-top: 4px;
+}
+
+.pulse-sub {
+  font-size: 0.72rem;
+  color: var(--faint);
+  margin-top: 3px;
+}
+
+/* Hero Apple Calendar 24h Swimlane Card */
+.swimlane-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.swimlane-head {
+  padding: 14px 20px;
+  border-block-end: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.swimlane-ruler {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  border-block-end: 1px solid var(--border);
+  background: var(--card-alt);
+  font-size: 0.71rem;
+  color: var(--faint);
+}
+
+.swimlane-row {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  border-block-end: 1px solid var(--border);
+  min-height: 58px;
+}
+
+.swimlane-row:last-child {
+  border-block-end: none;
+}
+
+.swimlane-actor {
+  padding: 10px 16px;
+  border-inline-end: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.swimlane-track {
+  position: relative;
+  min-height: 58px;
+  min-width: 0;
+  background-image: linear-gradient(
+    to right,
+    var(--border) 1px,
+    transparent 1px
+  );
+  background-size: 20% 100%;
+}
+
+.swimlane-now-line {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  background: var(--indigo);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.lease-bar {
+  position: absolute;
+  inset-block-start: 11px;
+  height: 36px;
+  border-radius: 10px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 620;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  z-index: 2;
+  cursor: pointer;
+}
+
+.lease-bar.bar-active {
+  background: color-mix(in srgb, var(--emerald) 18%, var(--card));
+  border: 1.5px solid var(--emerald);
+  color: var(--emerald);
+}
+
+.lease-bar.bar-expired {
+  background: color-mix(in srgb, var(--muted) 14%, var(--card));
+  border: 1.5px dashed var(--faint);
+  color: var(--muted);
+}
+
+.lease-bar.bar-revoked {
+  background: color-mix(in srgb, var(--crimson) 13%, var(--card));
+  border: 1.5px dashed var(--crimson);
+  color: var(--crimson);
+}
+
+.event-pin {
+  position: absolute;
+  inset-block-start: 50%;
+  transform: translate(-50%, -50%);
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--card);
+  cursor: pointer;
+  z-index: 6;
+  padding: 0;
+  transition: transform 120ms ease;
+}
+
+.event-pin:hover,
+.event-pin.pin-selected {
+  transform: translate(-50%, -50%) scale(1.32);
+}
+
+.event-pin.pin-covered {
+  background: var(--emerald);
+}
+
+.event-pin.pin-breach {
+  background: var(--crimson);
+  border-radius: 4px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--crimson) 24%, transparent);
+}
+
+.event-pin.pin-breach:hover,
+.event-pin.pin-breach.pin-selected {
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.28);
+}
+
+/* Apple Wallet / Passkeys Elevation Grant Pass Grid */
+.wallet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+  gap: 16px;
+}
+
+.wallet-pass {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.04);
+}
+
+.wallet-pass-top {
+  padding: 16px 18px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wallet-pass.pass-active .wallet-pass-top {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--emerald) 16%, var(--card)),
+    color-mix(in srgb, var(--indigo) 10%, var(--card))
+  );
+}
+
+.wallet-pass.pass-pending .wallet-pass-top {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--amber) 17%, var(--card)),
+    var(--card)
+  );
+}
+
+.wallet-pass.pass-revoked .wallet-pass-top {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--crimson) 15%, var(--card)),
+    var(--card)
+  );
+}
+
+.wallet-pass.pass-expired .wallet-pass-top,
+.wallet-pass.pass-denied .wallet-pass-top {
+  background: var(--card-alt);
+}
+
+/* Perforated Apple Wallet Ticket Divider */
+.wallet-notch-divider {
+  position: relative;
+  border-block-start: 1.5px dashed var(--border);
+  margin: 0 14px;
+}
+
+.wallet-notch-divider::before,
+.wallet-notch-divider::after {
+  content: '';
+  position: absolute;
+  inset-block-start: -9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.wallet-notch-divider::before {
+  inset-inline-start: -23px;
+}
+
+.wallet-notch-divider::after {
+  inset-inline-end: -23px;
+}
+
+.wallet-pass-body {
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Generic Cards, Pills, Buttons, Switches, Dialogs */
+.hg-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 18px 20px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--fill);
+  color: var(--muted);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.tag-emerald {
+  background: color-mix(in srgb, var(--emerald) 14%, transparent);
+  color: var(--emerald);
+}
+.tag-amber {
+  background: color-mix(in srgb, var(--amber) 15%, transparent);
+  color: var(--amber);
+}
+.tag-crimson {
+  background: color-mix(in srgb, var(--crimson) 14%, transparent);
+  color: var(--crimson);
+}
+.tag-indigo {
+  background: color-mix(in srgb, var(--indigo) 14%, transparent);
+  color: var(--indigo);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 120ms ease, transform 90ms ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--card-alt);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--indigo);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 640;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--indigo) 88%, black);
+}
+
+.btn-emerald {
+  background: var(--emerald);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 640;
+}
+
+.btn-danger {
+  background: color-mix(in srgb, var(--crimson) 13%, var(--card));
+  border-color: color-mix(in srgb, var(--crimson) 35%, transparent);
+  color: var(--crimson);
+  font-weight: 620;
+}
+
+.input,
+.select,
+.textarea {
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.83rem;
+  min-width: 0;
+}
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--indigo);
+}
+
+.code-block {
+  margin: 0;
+  padding: 13px 14px;
+  border-radius: 11px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 320px;
+  white-space: pre;
+}
+
+.hg-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--fill);
+  border: 1px solid var(--border);
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 170ms ease;
+}
+
+.hg-switch::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 170ms ease;
+}
+
+.hg-switch:checked {
+  background: var(--emerald);
+  border-color: transparent;
+}
+
+.hg-switch:checked::after {
+  transform: translateX(16px);
+}
+
+dialog.hg-dialog {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 0;
+  max-width: 620px;
+  width: min(93vw, 620px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+}
+
+dialog.hg-dialog.hg-dialog-wide {
+  max-width: 820px;
+  width: min(94vw, 820px);
+}
+
+dialog.hg-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.hg-dialog::backdrop {
+  background: rgba(8, 10, 18, 0.44);
+  backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
+}
+
+.hg-toast {
+  position: fixed;
+  inset-block-end: 20px;
+  inset-inline-end: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+  font-size: 0.82rem;
+  font-weight: 560;
+  z-index: 60;
+  max-width: min(90vw, 420px);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 780px) {
+  .swimlane-ruler,
+  .swimlane-row {
+    grid-template-columns: 150px minmax(0, 1fr);
+  }
+}

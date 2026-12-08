@@ -1,0 +1,14 @@
+rule_id: HG-DET-004
+cases:
+  - name: external_ip_mid_lease_triggers
+    should_match: true
+    event:
+      verdict: CONTEXT_DRIFT
+      action: dynamodb:Query
+      delta_seconds: 0
+  - name: vpn_cidr_verified_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: dynamodb:Query
+      delta_seconds: 0

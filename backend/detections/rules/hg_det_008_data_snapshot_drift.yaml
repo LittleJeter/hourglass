@@ -1,0 +1,25 @@
+id: HG-DET-008
+name: Database Snapshot or Object Export Outside Active Lease
+description: Detects RDS snapshot creation/sharing or S3 data writes performed after break-glass lease expiration or without a lease.
+severity: high
+enabled_by_default: true
+mitre_attack:
+  tactic: Collection
+  technique_id: T1530
+  technique_name: Data from Cloud Storage
+match:
+  verdicts:
+    - POST_EXPIRY_DRIFT
+    - UNAPPROVED_SHADOW_ADMIN
+    - SCOPE_VIOLATION
+  action_patterns:
+    - "rds:CreateDBSnapshot"
+    - "rds:CopyDBSnapshot"
+    - "rds:ModifyDBSnapshotAttribute"
+    - "s3:PutObject"
+rationale: Creating an external RDS snapshot using lingering post-incident credentials is a classic cloud data staging and exfiltration pattern.
+false_positives:
+  - Manual backup triggered after an incident window ran overtime
+response_steps:
+  - Check whether the created RDS snapshot was shared externally (restore attribute) and delete unauthorized snapshots.
+  - Apply AWSRevokeOlderSessions to terminate the lingering STS token.

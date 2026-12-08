@@ -1,0 +1,24 @@
+# Byte-compiled / Python virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Databases & local artifacts
+*.db
+*.sqlite
+*.sqlite3
+
+# Frontend dependencies & builds
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
+.env
+.env.local

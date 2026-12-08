@@ -1,0 +1,66 @@
+# Hourglass
+
+**Just-in-Time (JIT) cloud privilege broker and temporal SOC drift monitor — brokers dual-control time-boxed AWS access leases, reconciles CloudTrail API calls against active lease windows and scopes, and invalidates lingering STS tokens when sessions drift out of bounds.**
+
+Static IAM analyzers tell you who *could* escalate privileges, and SIEMs alert on noisy IAM mutations—but neither tells a SOC analyst whether a `kms:Decrypt` or `rds:CreateDBSnapshot` call at `15:23 UTC` was covered by an approved 60-minute incident lease or executed **23 minutes after that lease expired**. **Hourglass** closes the temporal privilege gap:
+
+- **Brokers dual-control, scope-pinned JIT leases.** Engineers request time-boxed access (`15m`–`4h`) tied to an incident or change ticket (`INC-*` / `CHG-*`), explicit IAM action patterns, resource ARNs, and optional source CIDRs. Approvers cannot self-approve Tier-0 leases, and every approved pass synthesizes an ephemeral **AWS `sts:AssumeRole` Session Policy JSON** (`DateLessThan` `aws:CurrentTime` + scoped actions/ARNs).
+- **Reconciles every privileged CloudTrail call into 6 deterministic states.** Grades events into `COVERED_BY_LEASE`, `POST_EXPIRY_DRIFT` (lingering STS token after lease expiry or early revocation), `PRE_ACTIVATION_CALL`, `SCOPE_VIOLATION` (valid window, unauthorized action/ARN), `CONTEXT_DRIFT` (unapproved IP/CIDR or missing MFA), or `UNAPPROVED_SHADOW_ADMIN` (zero JIT lease on record).
+- **Evaluates 10 Temporal Detection-as-Code YAML rules.** Ships 10 MITRE ATT&CK-mapped rules (`HG-DET-001`..`HG-DET-010`) with positive/negative test fixtures, Sigma transpilation, and an anti-forensic invariant (`cloudtrail:StopLogging` / `DeleteTrail` alerts even under an active administrative lease).
+- **Slams shut active or lingering sessions.** Emergency revocation cuts off lease validity immediately, mints an exact **`AWSRevokeOlderSessions`** (`DateLessThan` `aws:TokenIssueTime`) inline IAM policy to invalidate pre-existing STS tokens, and leaves triggered SOC alerts open for human disposition.
+- **Tracks Zero-Standing-Privilege (ZSP) migration.** Audits roles across the environment to surface standing human assignments that can still bypass the JIT broker.
+
+---
+
+## Invariants enforced in code
+
+| Invariant | How it's enforced |
+|---|---|
+| **Deterministic temporal & scope engine** | Timestamp window matching, `ipaddress` CIDR checks, wildcard action/ARN intersection, session policy generation, and YAML detection evaluation run deterministically with zero LLM dependency. |
+| **Dual-control separation of duties** | `approve_lease` rejects `approver == requester` on Tier-0 / production roles (`ValueError` enforced at domain & API layers). |
+| **Missing telemetry never fakes assurance** | CloudTrail records lacking `mfaAuthenticated` or network CIDR fields are flagged `unverified_context` rather than assumed MFA-verified. |
+| **Revocation never auto-closes alerts** | `revoke_lease` invalidates future calls and generates `AWSRevokeOlderSessions`, while existing `ViolationAlert` records remain `open` until an analyst dispositions them. |
+| **Anti-forensic tampering cannot be whitelisted** | `HG-DET-010` triggers on audit-disabling actions (`StopLogging`, `DeleteTrail`, `DeleteDetector`) regardless of lease status. |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    REQ["JIT Lease Requests\n(Role · TTL · Ticket · Action/ARN Scope)"] --> BROKER["Dual-Control Lease Broker &\nSTS Session Policy Synthesizer"]
+    CT["AWS CloudTrail Telemetry\n(Raw JSON / NDJSON / 4 Scenarios)"] --> RECON["6-State Temporal &\nScope Reconciler"]
+    BROKER --> RECON --> DAC["10 YAML Temporal Rules\n(HG-DET-001..010 + Sigma)"]
+    BROKER --> REVOKE["Kill-Switch Revoker &\nAWSRevokeOlderSessions"]
+    DAC & BROKER & REVOKE <--> UI["Calendar Swimlane + Wallet Pass UI\n(React 19 · TypeScript · ⌘K)"]
+```
+
+---
+
+## Quickstart (Docker Compose — Isolated)
+
+```bash
+docker compose up --build
+```
+
+- **Hourglass Console:** http://localhost:3020
+- **OpenAPI Docs:** http://localhost:8020/docs
+
+### Local Development & Verification
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+python -m app.detections.validate_rules
+pytest -v
+ruff check app tests
+```
+
+---
+
+## What has not been exercised
+
+- **Live AWS IAM Identity Center / STS API mutation:** Hourglass synthesizes exact `sts:AssumeRole` session policies, `AWSRevokeOlderSessions` inline policies, and AWS CLI commands locally rather than mutating a live AWS account.
+- **Cross-account STS `AssumeRole` chaining across multiple org accounts:** Lease reconciliation currently matches `(principal, role_arn)` within a single normalized account/role namespace.
+- **IdP WebAuthn hardware assertion verification:** Approval actions model dual-control identity separation locally without an external OIDC/WebAuthn step-up token exchange.

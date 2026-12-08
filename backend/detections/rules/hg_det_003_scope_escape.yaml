@@ -1,0 +1,18 @@
+id: HG-DET-003
+name: In-Window Lease Action or Resource Scope Escape
+description: Alerts when an identity holding an active JIT lease invokes an IAM action or targets a resource ARN outside its approved lease contract.
+severity: high
+enabled_by_default: true
+mitre_attack:
+  tactic: Privilege Escalation
+  technique_id: T1548
+  technique_name: Abuse Elevation Control Mechanism
+match:
+  verdicts:
+    - SCOPE_VIOLATION
+rationale: Broad underlying IAM roles without enforced STS Session Policies allow an approved engineer or hijacked session to pivot outside the ticket's approved blast radius.
+false_positives:
+  - Under-scoped emergency incident lease missing a secondary read/write resource ARN
+response_steps:
+  - Compare the target resource ARN and action against the incident/change ticket scope.
+  - Enforce the generated Hourglass STS SessionPolicy on future AssumeRole calls or revoke the active lease.

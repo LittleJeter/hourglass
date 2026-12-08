@@ -1,0 +1,17 @@
+id: HG-DET-007
+name: Pre-Window Privileged Execution Before Scheduled Start
+description: Alerts when an identity invokes privileged actions prior to the approved scheduled maintenance window start time.
+severity: medium
+enabled_by_default: true
+mitre_attack:
+  tactic: Initial Access
+  technique_id: T1078.004
+  technique_name: "Valid Accounts: Cloud Accounts"
+match:
+  verdicts:
+    - PRE_ACTIVATION_CALL
+rationale: Premature execution ahead of an approved change window indicates standing role permissions were available prior to JIT provisioning time.
+false_positives:
+  - Pre-flight check executed minutes before scheduled maintenance start
+response_steps:
+  - Verify why the target role was assumable prior to starts_at and tighten EventBridge provisioning schedules.

@@ -1,0 +1,14 @@
+rule_id: HG-DET-007
+cases:
+  - name: pre_window_ecs_update_triggers
+    should_match: true
+    event:
+      verdict: PRE_ACTIVATION_CALL
+      action: ecs:UpdateService
+      delta_seconds: -900
+  - name: in_window_ecs_update_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: ecs:UpdateService
+      delta_seconds: 0

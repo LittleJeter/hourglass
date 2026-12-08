@@ -1,0 +1,12 @@
+rule_id: HG-DET-006
+cases:
+  - name: shadow_secretsmanager_read_triggers
+    should_match: true
+    event:
+      verdict: UNAPPROVED_SHADOW_ADMIN
+      action: secretsmanager:GetSecretValue
+  - name: covered_kms_decrypt_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: kms:Decrypt

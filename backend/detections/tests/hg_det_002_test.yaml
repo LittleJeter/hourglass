@@ -1,0 +1,20 @@
+rule_id: HG-DET-002
+cases:
+  - name: post_expiry_14m_rds_snapshot_triggers
+    should_match: true
+    event:
+      verdict: POST_EXPIRY_DRIFT
+      action: rds:CreateDBSnapshot
+      delta_seconds: 840
+  - name: sub_minute_clock_skew_benign
+    should_match: false
+    event:
+      verdict: POST_EXPIRY_DRIFT
+      action: rds:DescribeDBInstances
+      delta_seconds: 15
+  - name: active_lease_call_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: rds:CreateDBSnapshot
+      delta_seconds: 0

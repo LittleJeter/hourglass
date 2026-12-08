@@ -1,0 +1,27 @@
+id: HG-DET-005
+name: Out-of-Contract IAM Credential or Policy Mutation
+description: Detects IAM persistence or privilege-escalation mutations (CreateAccessKey, Put/AttachPolicy, UpdateAssumeRolePolicy) outside an explicitly scoped IAM lease.
+severity: critical
+enabled_by_default: true
+mitre_attack:
+  tactic: Persistence
+  technique_id: T1098.003
+  technique_name: "Account Manipulation: Additional Cloud Roles"
+match:
+  verdicts:
+    - UNAPPROVED_SHADOW_ADMIN
+    - SCOPE_VIOLATION
+    - POST_EXPIRY_DRIFT
+  action_patterns:
+    - "iam:CreateAccessKey"
+    - "iam:CreateLoginProfile"
+    - "iam:UpdateLoginProfile"
+    - "iam:Put*"
+    - "iam:Attach*"
+    - "iam:UpdateAssumeRolePolicy"
+rationale: Attackers abusing temporary or shadow access frequently mint long-lived IAM access keys or backdoor trust policies to survive lease expiration.
+false_positives:
+  - Unapproved ad-hoc IAM hotfix performed outside change management
+response_steps:
+  - Immediately deactivate any newly minted AccessKeyId and revert modified IAM policies or trust documents.
+  - Revoke the offending role session via AWSRevokeOlderSessions.

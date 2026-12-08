@@ -1,0 +1,21 @@
+id: HG-DET-001
+name: Zero-Lease Shadow Admin Execution
+description: Detects privileged AWS API mutations or sensitive data reads executed by a principal with zero approved JIT lease on record.
+severity: critical
+enabled_by_default: true
+mitre_attack:
+  tactic: Initial Access
+  technique_id: T1078.004
+  technique_name: "Valid Accounts: Cloud Accounts"
+match:
+  verdicts:
+    - UNAPPROVED_SHADOW_ADMIN
+  exclude_action_patterns:
+    - "*:Describe*"
+    - "*:List*"
+rationale: In a Zero-Standing-Privilege architecture, privileged role activity without a brokered JIT lease indicates standing shadow permissions or direct AssumeRole bypass.
+false_positives:
+  - Legacy automation service accounts not yet onboarded to JIT brokering
+response_steps:
+  - Verify whether the principal holds direct standing trust on the target IAM role in the ZSP Role Inventory.
+  - Attach AWSRevokeOlderSessions to cut off active STS sessions and remove the standing trust statement.

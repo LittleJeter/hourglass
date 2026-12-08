@@ -1,0 +1,39 @@
+name: Hourglass CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate-detections-and-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install backend & dev dependencies
+        run: pip install -e ".[dev]"
+      - name: Validate 10 Temporal Detection-as-Code YAML rules & fixtures
+        run: python -m app.detections.validate_rules
+      - name: Run pytest invariant & API suite
+        run: pytest -v
+      - name: Run Ruff lint
+        run: ruff check app tests
+
+  build-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build

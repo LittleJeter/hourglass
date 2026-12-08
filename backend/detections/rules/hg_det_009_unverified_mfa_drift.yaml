@@ -1,0 +1,19 @@
+id: HG-DET-009
+name: Out-of-Window Call With Unverified or Missing MFA Telemetry
+description: Flags out-of-window or shadow privileged calls where CloudTrail MFA authentication is absent or explicitly false.
+severity: medium
+enabled_by_default: true
+mitre_attack:
+  tactic: Initial Access
+  technique_id: T1078.004
+  technique_name: "Valid Accounts: Cloud Accounts"
+match:
+  verdicts:
+    - UNAPPROVED_SHADOW_ADMIN
+    - POST_EXPIRY_DRIFT
+  require_unverified_or_false_mfa: true
+rationale: Absence of mfaAuthenticated=true on an unleased privileged session compounds risk of long-lived access key or federated bypass compromise.
+false_positives:
+  - Non-interactive CI/CD roles missing workload identity tagging
+response_steps:
+  - Enforce Bool aws:MultiFactorAuthPresent on human role trust policies.

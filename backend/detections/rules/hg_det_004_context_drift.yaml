@@ -1,0 +1,18 @@
+id: HG-DET-004
+name: Mid-Lease Network CIDR or MFA Session Drift
+description: Detects active JIT lease usage originating from an unapproved external IP/CIDR or lacking required MFA authentication.
+severity: high
+enabled_by_default: true
+mitre_attack:
+  tactic: Defense Evasion
+  technique_id: T1550.001
+  technique_name: "Use Alternate Authentication Material: Application Access Token"
+match:
+  verdicts:
+    - CONTEXT_DRIFT
+rationale: When an active session suddenly shifts from a corporate VPN CIDR to an external ASN mid-lease, STS credentials may have been exfiltrated from the engineer's workstation.
+false_positives:
+  - Engineer VPN tunnel drop falling back to residential ISP mid-incident
+response_steps:
+  - Inspect sourceIPAddress ASN/geolocation shift across the lease's activity timeline.
+  - Emergency-revoke the lease and rotate local AWS CLI environment credentials if workstation theft is suspected.

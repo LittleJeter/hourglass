@@ -1,0 +1,20 @@
+rule_id: HG-DET-001
+cases:
+  - name: shadow_kms_decrypt_triggers
+    should_match: true
+    event:
+      verdict: UNAPPROVED_SHADOW_ADMIN
+      action: kms:Decrypt
+      delta_seconds: 0
+  - name: covered_kms_decrypt_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: kms:Decrypt
+      delta_seconds: 0
+  - name: shadow_describe_readonly_excluded
+    should_match: false
+    event:
+      verdict: UNAPPROVED_SHADOW_ADMIN
+      action: ec2:DescribeInstances
+      delta_seconds: 0

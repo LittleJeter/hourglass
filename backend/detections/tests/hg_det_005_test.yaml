@@ -1,0 +1,14 @@
+rule_id: HG-DET-005
+cases:
+  - name: out_of_scope_create_access_key_triggers
+    should_match: true
+    event:
+      verdict: SCOPE_VIOLATION
+      action: iam:CreateAccessKey
+      delta_seconds: 0
+  - name: covered_iam_key_rotation_benign
+    should_match: false
+    event:
+      verdict: COVERED_BY_LEASE
+      action: iam:CreateAccessKey
+      delta_seconds: 0

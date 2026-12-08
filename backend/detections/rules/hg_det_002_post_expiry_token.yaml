@@ -1,0 +1,19 @@
+id: HG-DET-002
+name: Post-Expiry or Post-Revocation STS Token Activity
+description: Detects privileged CloudTrail API calls continuing more than 60 seconds after a JIT lease expired or was emergency-revoked.
+severity: critical
+enabled_by_default: true
+mitre_attack:
+  tactic: Defense Evasion
+  technique_id: T1550.001
+  technique_name: "Use Alternate Authentication Material: Application Access Token"
+match:
+  verdicts:
+    - POST_EXPIRY_DRIFT
+  min_delta_seconds: 60
+rationale: Cached AWS STS credentials remain valid until STS token TTL unless bounded by DateLessThan aws:CurrentTime or revoked via AWSRevokeOlderSessions.
+false_positives:
+  - Long-running CLI script exceeding lease window without timely renewal
+response_steps:
+  - Apply Hourglass AWSRevokeOlderSessions inline policy immediately to invalidate pre-cutoff STS tokens.
+  - Confirm with the requester whether post-window calls were automated spillover or unauthorized token reuse.
