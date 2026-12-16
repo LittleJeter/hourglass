@@ -46,6 +46,7 @@ export const api = {
     allowed_resources: string[];
     allowed_cidrs: string[];
     require_mfa: boolean;
+    is_break_glass?: boolean;
   }) =>
     req<DashboardPayload>('/leases', {
       method: 'POST',
@@ -68,6 +69,24 @@ export const api = {
         actor,
         reason: reason || 'Emergency SOC kill-switch — invalidating active STS tokens',
       }),
+    }),
+  extendLease: (leaseId: string, approver: string, extendMinutes = 15) =>
+    req<DashboardPayload>(`/leases/${leaseId}/extend`, {
+      method: 'POST',
+      body: JSON.stringify({
+        approver,
+        extend_minutes: extendMinutes,
+        reason: `Co-signed +${extendMinutes}m incident window extension`,
+      }),
+    }),
+  retroAuditLease: (leaseId: string, reviewer: string, notes: string) =>
+    req<DashboardPayload>(`/leases/${leaseId}/retro-audit`, {
+      method: 'POST',
+      body: JSON.stringify({ reviewer, notes }),
+    }),
+  convertRoleZsp: (roleName: string) =>
+    req<DashboardPayload>(`/roles/${encodeURIComponent(roleName)}/convert-zsp`, {
+      method: 'POST',
     }),
   triageAlert: (
     alertId: number,

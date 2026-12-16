@@ -11,10 +11,18 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import Base, RuleToggle, SessionLocal, engine, get_db
 from app.detections.engine import load_rules
-from app.leases.broker import approve_lease, create_lease_request, deny_lease, revoke_lease
+from app.leases.broker import (
+    approve_lease,
+    complete_retro_audit,
+    create_lease_request,
+    deny_lease,
+    extend_lease,
+    revoke_lease,
+)
 from app.service import (
     build_dashboard,
     build_governance_report,
+    convert_role_to_zsp,
     ingest_raw_cloudtrail,
     list_rules_payload,
     load_scenario,
@@ -65,6 +73,18 @@ class LeaseRequestBody(BaseModel):
     allowed_resources: list[str] = Field(default_factory=lambda: ["*"])
     allowed_cidrs: list[str] = Field(default_factory=list)
     require_mfa: bool = True
+    is_break_glass: bool = False
+
+
+class LeaseExtendBody(BaseModel):
+    approver: str
+    extend_minutes: int = 15
+    reason: str = "Incident remediation extending past initial TTL"
+
+
+class LeaseRetroAuditBody(BaseModel):
+    reviewer: str
+    notes: str = "Verified Flight Recorder call log against SEV-1 incident timeline"
 
 
 class LeaseApproveBody(BaseModel):
@@ -142,7 +162,10 @@ def api_create_lease(payload: LeaseRequestBody, db: Session = Depends(get_db)) -
             allowed_resources=payload.allowed_resources,
             allowed_cidrs=payload.allowed_cidrs,
             require_mfa=payload.require_mfa,
+            is_break_glass=payload.is_break_glass,
         )
+        if payload.is_break_glass:
+            reevaluate_all_activities(db)
         return build_dashboard(db)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -187,6 +210,52 @@ def api_revoke_lease(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/leases/{lease_id}/extend")
+def api_extend_lease(
+    lease_id: str, payload: LeaseExtendBody, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    try:
+        extend_lease(
+            db,
+            lease_id=lease_id,
+            approver=payload.approver,
+            extend_minutes=payload.extend_minutes,
+            reason=payload.reason,
+        )
+        reevaluate_all_activities(db)
+        return build_dashboard(db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/leases/{lease_id}/retro-audit")
+def api_retro_audit_lease(
+    lease_id: str, payload: LeaseRetroAuditBody, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    try:
+        complete_retro_audit(
+            db,
+            lease_id=lease_id,
+            reviewer=payload.reviewer,
+            notes=payload.notes,
+        )
+        return build_dashboard(db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/roles/{role_name}/convert-zsp")
+def api_convert_role_zsp(role_name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return convert_role_to_zsp(db, role_name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.patch("/api/v1/alerts/{alert_id}")

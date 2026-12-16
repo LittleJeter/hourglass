@@ -68,6 +68,7 @@ def serialize_lease(lease: AccessLease, now: datetime | None = None) -> dict[str
             expires_at=expires,
             allowed_cidrs=lease.allowed_cidrs or None,
             require_mfa=lease.require_mfa,
+            is_break_glass=bool(lease.is_break_glass),
         )
         assume_cli = build_assume_role_cli(
             lease_id=lease.lease_id,
@@ -108,6 +109,10 @@ def serialize_lease(lease: AccessLease, now: datetime | None = None) -> dict[str
         "revoked_at": revoked.isoformat() if revoked else None,
         "revoked_by": lease.revoked_by,
         "revocation_reason": lease.revocation_reason,
+        "is_break_glass": bool(lease.is_break_glass),
+        "retro_audit_status": lease.retro_audit_status or "not_required",
+        "retro_audited_by": lease.retro_audited_by,
+        "retro_audit_notes": lease.retro_audit_notes or "",
         "remaining_seconds": remaining_seconds,
         "session_policy_json": session_policy,
         "assume_role_cli": assume_cli,
@@ -132,11 +137,14 @@ def create_lease_request(
     allowed_resources: list[str] | None = None,
     allowed_cidrs: list[str] | None = None,
     require_mfa: bool = True,
+    is_break_glass: bool = False,
 ) -> AccessLease:
     if not principal.strip():
         raise ValueError("Requester principal is required")
     if not ticket_id.strip():
         raise ValueError("Incident or change ticket ID is required")
+    if is_break_glass and duration_minutes > 15:
+        raise ValueError("SEV-1 emergency break-glass passes cannot exceed 15 minutes")
     if duration_minutes < 15 or duration_minutes > 240:
         raise ValueError("Lease duration must be between 15 and 240 minutes")
     if not allowed_actions:
@@ -144,32 +152,73 @@ def create_lease_request(
 
     now = datetime.now(UTC)
     lid = f"HG-{uuid.uuid4().hex[:6].upper()}"
-    lease = AccessLease(
-        lease_id=lid,
-        principal=principal.strip(),
-        role_name=role_name.strip(),
-        role_arn=role_arn.strip(),
-        account_id=account_id,
-        tier=tier,
-        status="pending",
-        ticket_id=ticket_id.strip(),
-        reason=reason.strip() or f"Scoped temporary access for {ticket_id.strip()}",
-        requested_by=principal.strip(),
-        duration_minutes=duration_minutes,
-        allowed_actions=[a.strip() for a in allowed_actions if a.strip()],
-        allowed_resources=[r.strip() for r in (allowed_resources or ["*"]) if r.strip()] or ["*"],
-        allowed_cidrs=[c.strip() for c in (allowed_cidrs or []) if c.strip()],
-        require_mfa=require_mfa,
-        requested_at=now,
-        audit_trail=[
-            {
-                "action": "requested",
-                "actor": principal.strip(),
-                "at": now.isoformat(),
-                "note": f"Requested {duration_minutes}m lease under {ticket_id.strip()}",
-            }
-        ],
-    )
+    clean_principal = principal.strip()
+
+    if is_break_glass:
+        expires = now + timedelta(minutes=duration_minutes)
+        lease = AccessLease(
+            lease_id=lid,
+            principal=clean_principal,
+            role_name=role_name.strip(),
+            role_arn=role_arn.strip(),
+            account_id=account_id,
+            tier=tier,
+            status="active",
+            ticket_id=ticket_id.strip(),
+            reason=reason.strip() or f"SEV-1 emergency break-glass override ({ticket_id.strip()})",
+            requested_by=clean_principal,
+            approved_by="SEV1-BREAK-GLASS-OVERRIDE",
+            duration_minutes=duration_minutes,
+            allowed_actions=[a.strip() for a in allowed_actions if a.strip()],
+            allowed_resources=[r.strip() for r in (allowed_resources or ["*"]) if r.strip()] or ["*"],
+            allowed_cidrs=[c.strip() for c in (allowed_cidrs or []) if c.strip()],
+            require_mfa=require_mfa,
+            requested_at=now,
+            starts_at=now,
+            expires_at=expires,
+            is_break_glass=True,
+            retro_audit_status="pending_retro_audit",
+            audit_trail=[
+                {
+                    "action": "break_glass_activated",
+                    "actor": clean_principal,
+                    "at": now.isoformat(),
+                    "note": (
+                        f"SEV-1 15m emergency override activated immediately under {ticket_id.strip()}; "
+                        "anti-tampering Deny guardrails injected & mandatory peer retro-audit queued."
+                    ),
+                }
+            ],
+        )
+    else:
+        lease = AccessLease(
+            lease_id=lid,
+            principal=clean_principal,
+            role_name=role_name.strip(),
+            role_arn=role_arn.strip(),
+            account_id=account_id,
+            tier=tier,
+            status="pending",
+            ticket_id=ticket_id.strip(),
+            reason=reason.strip() or f"Scoped temporary access for {ticket_id.strip()}",
+            requested_by=clean_principal,
+            duration_minutes=duration_minutes,
+            allowed_actions=[a.strip() for a in allowed_actions if a.strip()],
+            allowed_resources=[r.strip() for r in (allowed_resources or ["*"]) if r.strip()] or ["*"],
+            allowed_cidrs=[c.strip() for c in (allowed_cidrs or []) if c.strip()],
+            require_mfa=require_mfa,
+            requested_at=now,
+            is_break_glass=False,
+            retro_audit_status="not_required",
+            audit_trail=[
+                {
+                    "action": "requested",
+                    "actor": clean_principal,
+                    "at": now.isoformat(),
+                    "note": f"Requested {duration_minutes}m lease under {ticket_id.strip()}",
+                }
+            ],
+        )
     db.add(lease)
     db.commit()
     db.refresh(lease)
@@ -285,6 +334,98 @@ def revoke_lease(
             "actor": lease.revoked_by,
             "at": ref.isoformat(),
             "note": f"{reason.strip()} · AWSRevokeOlderSessions cutoff {ref.strftime('%H:%M:%S UTC')}",
+        }
+    )
+    lease.audit_trail = trail
+    db.commit()
+    db.refresh(lease)
+    return lease
+
+
+def extend_lease(
+    db: Session,
+    *,
+    lease_id: str,
+    approver: str,
+    extend_minutes: int = 15,
+    reason: str = "Incident remediation extending past initial TTL",
+    now: datetime | None = None,
+) -> AccessLease:
+    """Dual-control TTL extension (+15m / +30m) on an active lease to prevent post-expiry token drift."""
+    lease = db.get(AccessLease, lease_id)
+    if not lease:
+        raise KeyError(f"Lease '{lease_id}' not found")
+    ref = _ensure_utc(now) or datetime.now(UTC)
+    live_status = compute_effective_lease_status(lease, ref)
+    if live_status != "active":
+        raise ValueError(f"Only active leases can be extended (current status: '{live_status}')")
+    if extend_minutes not in (15, 30, 60):
+        raise ValueError("Extension increment must be 15, 30, or 60 minutes")
+
+    clean_approver = approver.strip()
+    if not clean_approver:
+        raise ValueError("Co-signer identity is required to extend a lease")
+    if lease.tier in ("tier0_prod", "prod_scoped") and clean_approver.lower() == lease.requested_by.lower():
+        raise ValueError(
+            f"Dual-control violation: '{clean_approver}' cannot self-extend production lease '{lease_id}'"
+        )
+    if lease.duration_minutes + extend_minutes > 240:
+        raise ValueError("Cumulative lease duration cannot exceed 240 minutes")
+
+    exp = _ensure_utc(lease.expires_at) or ref
+    lease.expires_at = exp + timedelta(minutes=extend_minutes)
+    lease.duration_minutes = lease.duration_minutes + extend_minutes
+
+    trail = list(lease.audit_trail or [])
+    trail.append(
+        {
+            "action": "extended",
+            "actor": clean_approver,
+            "at": ref.isoformat(),
+            "note": f"+{extend_minutes}m co-signed extension ({reason.strip()}) -> new cutoff {lease.expires_at.strftime('%H:%M UTC')}",
+        }
+    )
+    lease.audit_trail = trail
+    db.commit()
+    db.refresh(lease)
+    return lease
+
+
+def complete_retro_audit(
+    db: Session,
+    *,
+    lease_id: str,
+    reviewer: str,
+    notes: str = "Reviewed Flight Recorder API log against SEV-1 incident timeline.",
+) -> AccessLease:
+    """Complete mandatory dual-control post-incident retro-audit on a SEV-1 break-glass pass."""
+    lease = db.get(AccessLease, lease_id)
+    if not lease:
+        raise KeyError(f"Lease '{lease_id}' not found")
+    if not lease.is_break_glass:
+        raise ValueError(f"Lease '{lease_id}' is not a break-glass pass")
+    if lease.retro_audit_status == "retro_verified":
+        raise ValueError(f"Lease '{lease_id}' has already been retro-audited")
+
+    clean_reviewer = reviewer.strip()
+    if not clean_reviewer:
+        raise ValueError("Reviewer identity is required")
+    if clean_reviewer.lower() == lease.requested_by.lower():
+        raise ValueError(
+            f"Dual-control violation: break-glass requester '{clean_reviewer}' cannot sign off their own retro-audit"
+        )
+
+    now = datetime.now(UTC)
+    lease.retro_audit_status = "retro_verified"
+    lease.retro_audited_by = clean_reviewer
+    lease.retro_audit_notes = notes.strip()
+    trail = list(lease.audit_trail or [])
+    trail.append(
+        {
+            "action": "retro_audited",
+            "actor": clean_reviewer,
+            "at": now.isoformat(),
+            "note": notes.strip() or "Retro-audit signed off",
         }
     )
     lease.audit_trail = trail

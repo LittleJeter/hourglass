@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -20,7 +21,11 @@ from app.database import (
 )
 from app.detections.engine import TemporalRule, evaluate_rules_for_event, load_rules, to_sigma
 from app.leases.broker import revoke_lease, serialize_lease
-from app.leases.policies import build_kill_switch_cli, build_revoke_older_sessions_policy
+from app.leases.policies import (
+    build_kill_switch_cli,
+    build_revoke_older_sessions_policy,
+    build_zsp_trust_conversion,
+)
 from app.reconciler.cloudtrail import normalize_cloudtrail_record, parse_raw_cloudtrail_payload
 from app.reconciler.evaluator import reconcile_event
 from app.reconciler.scenarios import SCENARIOS, default_role_postures
@@ -312,6 +317,159 @@ def seed_defaults(db: Session) -> None:
         load_scenario(db, "incident_drift_mix", reset_rules=True)
 
 
+def _compute_flight_recorder(
+    lease_dict: dict[str, Any], activities: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Build chronological Flight Recorder & Granted-vs-Used Scope Right-Sizing for a single pass."""
+    lid = lease_dict["lease_id"]
+    linked = sorted(
+        [a for a in activities if a["matched_lease_id"] == lid],
+        key=lambda x: x["event_time"],
+    )
+    covered = [a for a in linked if a["verdict"] == "COVERED_BY_LEASE"]
+    breaches = [a for a in linked if a["verdict"] != "COVERED_BY_LEASE"]
+    observed_ips = sorted({a["source_ip"] for a in linked if a.get("source_ip")})
+
+    allowed_patterns: list[str] = lease_dict.get("allowed_actions") or []
+    used_patterns: list[str] = []
+    unused_patterns: list[str] = []
+    for pat in allowed_patterns:
+        if any(fnmatchcase(c["action"].lower(), pat.lower()) for c in covered):
+            used_patterns.append(pat)
+        else:
+            unused_patterns.append(pat)
+
+    # Concrete invoked covered actions allow tightening wildcards (e.g. ecs:Describe* -> ecs:DescribeServices)
+    concrete_used = sorted({c["action"] for c in covered})
+
+    if lease_dict["status"] in ("pending", "denied"):
+        util_state = "pending"
+        recommendation = "Pass has not been activated yet."
+    elif len(covered) == 0:
+        util_state = "unused_pass"
+        recommendation = (
+            "0 in-contract API calls recorded during this lease window — confirm whether elevation was necessary."
+        )
+    elif unused_patterns or "*" in allowed_patterns:
+        util_state = "over_scoped"
+        recommendation = (
+            f"Granted {len(allowed_patterns)} pattern(s), but only {len(concrete_used)} concrete action(s) "
+            f"were invoked ({', '.join(concrete_used)}). Right-size future templates to drop unused grants."
+        )
+    else:
+        util_state = "right_sized"
+        recommendation = "Every granted action pattern was exercised cleanly within scope."
+
+    return {
+        "total_calls": len(linked),
+        "covered_calls": len(covered),
+        "breach_calls": len(breaches),
+        "observed_ips": observed_ips,
+        "used_action_patterns": used_patterns,
+        "unused_action_patterns": unused_patterns,
+        "concrete_invoked_actions": concrete_used,
+        "utilization_state": util_state,
+        "right_sizing_recommendation": recommendation,
+        "calls": [
+            {
+                "event_id": c["event_id"],
+                "event_time": c["event_time"],
+                "action": c["action"],
+                "resource_arn": c["resource_arn"],
+                "source_ip": c["source_ip"],
+                "verdict": c["verdict"],
+                "delta_seconds": c["delta_seconds"],
+            }
+            for c in linked
+        ],
+    }
+
+
+def _build_identity_profiles(
+    leases: list[dict[str, Any]],
+    activities: list[dict[str, Any]],
+    postures: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build per-identity Temporal Trust Profiles for co-signers & SOC reviewers."""
+    principals: set[str] = set()
+    for ls in leases:
+        principals.add(ls["principal"])
+    for act in activities:
+        principals.add(act["principal"])
+    for rp in postures:
+        for sp in rp["standing_principals"]:
+            principals.add(sp)
+
+    profiles: list[dict[str, Any]] = []
+    for pr in sorted(principals):
+        p_leases = [ls for ls in leases if ls["principal"] == pr]
+        p_acts = [a for a in activities if a["principal"] == pr]
+        covered = sum(1 for a in p_acts if a["verdict"] == "COVERED_BY_LEASE")
+        post_exp = sum(1 for a in p_acts if a["verdict"] == "POST_EXPIRY_DRIFT")
+        shadow = sum(1 for a in p_acts if a["verdict"] == "UNAPPROVED_SHADOW_ADMIN")
+        escapes = sum(
+            1 for a in p_acts if a["verdict"] in ("SCOPE_VIOLATION", "CONTEXT_DRIFT", "PRE_ACTIVATION_CALL")
+        )
+        pending_retro = sum(
+            1 for ls in p_leases if ls.get("retro_audit_status") == "pending_retro_audit"
+        )
+        standing_roles = [
+            rp["role_name"] for rp in postures if pr in (rp["standing_principals"] or [])
+        ]
+
+        if shadow > 0 or standing_roles:
+            posture = "shadow_bypass"
+            guidance = (
+                f"Holds unbrokered standing access on {', '.join(standing_roles) or 'privileged roles'}. "
+                "Convert standing roles to ZSP before approving elevated passes."
+            )
+        elif post_exp > 0 or escapes > 0 or pending_retro > 0:
+            posture = "drift_history"
+            guidance = (
+                "Prior session exhibited post-expiry token spillover, scope/IP drift, or awaits SEV-1 retro-audit. "
+                "Pin strict resource ARNs, VPN CIDR, and short 15–30m TTLs when co-signing."
+            )
+        else:
+            posture = "clean_track_record"
+            guidance = "100% of recorded calls stayed inside approved lease windows, ARNs, and VPN CIDRs."
+
+        profiles.append(
+            {
+                "principal": pr,
+                "trust_posture": posture,
+                "total_leases": len(p_leases),
+                "active_leases": sum(1 for ls in p_leases if ls["status"] == "active"),
+                "covered_calls": covered,
+                "post_expiry_calls": post_exp,
+                "scope_or_ip_escapes": escapes,
+                "shadow_calls": shadow,
+                "pending_retro_audits": pending_retro,
+                "standing_bypass_roles": standing_roles,
+                "cosigner_guidance": guidance,
+                "lease_ids": [ls["lease_id"] for ls in p_leases],
+            }
+        )
+
+    rank = {"shadow_bypass": 0, "drift_history": 1, "clean_track_record": 2}
+    profiles.sort(key=lambda x: (rank.get(x["trust_posture"], 9), x["principal"]))
+    return profiles
+
+
+def convert_role_to_zsp(db: Session, role_name: str) -> dict[str, Any]:
+    rp = db.scalar(select(RolePosture).where(RolePosture.role_name == role_name))
+    if not rp:
+        raise KeyError(f"Role '{role_name}' not found in ZSP inventory")
+    removed = list(rp.standing_principals or [])
+    rp.access_model = "jit_enforced"
+    rp.standing_principals = []
+    rp.recommended_fix = (
+        f"Converted to ZSP — detached standing trust ({', '.join(removed) or 'legacy'}) "
+        "and enforced HourglassJITBrokerRole SessionPolicy condition."
+    )
+    db.commit()
+    return build_dashboard(db)
+
+
 def build_dashboard(db: Session) -> dict[str, Any]:
     now = datetime.now(UTC)
     state_row = db.get(ScenarioState, 1)
@@ -328,6 +486,9 @@ def build_dashboard(db: Session) -> dict[str, Any]:
     )
     activities = [_activity_to_dict(a) for a in act_rows]
     by_event_id = {a["event_id"]: a for a in activities}
+
+    for ls_dict in serialized_leases:
+        ls_dict["flight_recorder"] = _compute_flight_recorder(ls_dict, activities)
 
     alert_rows = list(
         db.scalars(select(ViolationAlert).order_by(ViolationAlert.event_time.desc())).all()
@@ -376,9 +537,20 @@ def build_dashboard(db: Session) -> dict[str, Any]:
             "max_lease_minutes": rp.max_lease_minutes,
             "requires_dual_control": rp.requires_dual_control,
             "recommended_fix": rp.recommended_fix,
+            "zsp_conversion": (
+                build_zsp_trust_conversion(
+                    account_id=rp.account_id,
+                    role_name=rp.role_name,
+                    standing_principals=rp.standing_principals or [],
+                    max_lease_minutes=rp.max_lease_minutes,
+                )
+                if rp.access_model == "standing_bypass_risk"
+                else None
+            ),
         }
         for rp in db.scalars(select(RolePosture).order_by(RolePosture.access_model.desc(), RolePosture.role_name)).all()
     ]
+    identity_profiles = _build_identity_profiles(serialized_leases, activities, postures)
 
     all_rules, rule_state = active_rules_with_state(db)
 
@@ -470,6 +642,15 @@ def build_dashboard(db: Session) -> dict[str, Any]:
             ),
             "active_rules": sum(1 for v in rule_state.values() if v),
             "total_rules": len(all_rules),
+            "pending_retro_audits": sum(
+                1 for ls in serialized_leases if ls.get("retro_audit_status") == "pending_retro_audit"
+            ),
+            "over_scoped_passes": sum(
+                1
+                for ls in serialized_leases
+                if (ls.get("flight_recorder") or {}).get("utilization_state")
+                in ("over_scoped", "unused_pass")
+            ),
         },
         "swimlane": {
             "window_start": win_start.isoformat(),
@@ -481,6 +662,7 @@ def build_dashboard(db: Session) -> dict[str, Any]:
         "alerts": alerts,
         "activities": activities,
         "role_postures": postures,
+        "identities": identity_profiles,
         "invariants": SYSTEM_INVARIANTS,
         "unmodeled_boundaries": UNMODELED_BOUNDARIES,
     }

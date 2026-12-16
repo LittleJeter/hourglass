@@ -12,6 +12,7 @@ import {
   Sun,
   Ticket,
   UploadCloud,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from './api/client';
@@ -19,6 +20,7 @@ import { ChronometerDial } from './components/ChronometerDial';
 import { RequestLeaseDialog } from './components/RequestLeaseDialog';
 import { TemporalSwimlane } from './components/TemporalSwimlane';
 import { WalletLeaseCard } from './components/WalletLeaseCard';
+import { IdentityProfilesPage } from './pages/IdentityProfilesPage';
 import { PostureRulesPage } from './pages/PostureRulesPage';
 import { ReplayPage } from './pages/ReplayPage';
 import { ViolationsPage } from './pages/ViolationsPage';
@@ -28,7 +30,7 @@ import type {
   TemporalRuleItem,
 } from './types/hourglass';
 
-type ViewTab = 'passes' | 'violations' | 'posture' | 'replay';
+type ViewTab = 'passes' | 'violations' | 'identities' | 'posture' | 'replay';
 type Scheme = 'light' | 'dark';
 
 function readScheme(): Scheme {
@@ -52,6 +54,7 @@ export function App() {
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [rules, setRules] = useState<TemporalRuleItem[]>([]);
   const [highlightedLeaseId, setHighlightedLeaseId] = useState<string | null>(null);
+  const [selectedIdentity, setSelectedIdentity] = useState<string | null>(null);
   const [requestOpen, setRequestOpen] = useState(false);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -177,6 +180,15 @@ export function App() {
         setDashboard(d);
         await refreshRules();
         notify(`Scenario: ${sc.name}`);
+      },
+    })),
+    ...(dashboard?.identities ?? []).map((id) => ({
+      id: `ident-${id.principal}`,
+      group: 'Identity',
+      label: `${id.principal} (${id.trust_posture.replaceAll('_', ' ')})`,
+      run: () => {
+        setSelectedIdentity(id.principal);
+        setView('identities');
       },
     })),
     ...(dashboard?.leases ?? []).map((ls) => ({
@@ -393,6 +405,28 @@ export function App() {
                             `Tore stub ${leaseId} & minted AWSRevokeOlderSessions cutoff policy`,
                           );
                         }}
+                        onExtend={async (leaseId, approver) => {
+                          try {
+                            const d = await api.extendLease(leaseId, approver, 15);
+                            setDashboard(d);
+                            notify(`Co-signed +15m extension on ${leaseId} (${approver})`);
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Extension rejected');
+                          }
+                        }}
+                        onRetroAudit={async (leaseId, reviewer, notes) => {
+                          try {
+                            const d = await api.retroAuditLease(leaseId, reviewer, notes);
+                            setDashboard(d);
+                            notify(`Completed dual-control SEV-1 retro-audit on ${leaseId}`);
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Retro-audit rejected');
+                          }
+                        }}
+                        onInspectIdentity={(pr) => {
+                          setSelectedIdentity(pr);
+                          setView('identities');
+                        }}
                       />
                     ))}
                   </div>
@@ -408,6 +442,17 @@ export function App() {
                   void refreshRules();
                 }}
                 onNotify={notify}
+              />
+            )}
+
+            {view === 'identities' && (
+              <IdentityProfilesPage
+                identities={dashboard.identities}
+                selectedPrincipal={selectedIdentity}
+                onJumpToLease={(lid) => {
+                  setHighlightedLeaseId(lid);
+                  setView('passes');
+                }}
               />
             )}
 
@@ -465,6 +510,18 @@ export function App() {
         <button
           type="button"
           className="dock-btn"
+          aria-current={view === 'identities' ? 'page' : undefined}
+          onClick={() => {
+            setSelectedIdentity(null);
+            setView('identities');
+          }}
+        >
+          <Users size={14} /> Identities
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
           aria-current={view === 'posture' ? 'page' : undefined}
           onClick={() => setView('posture')}
         >
@@ -477,18 +534,10 @@ export function App() {
           aria-current={view === 'replay' ? 'page' : undefined}
           onClick={() => setView('replay')}
         >
-          <UploadCloud size={14} /> Log Replay
+          <UploadCloud size={14} /> Replay
         </button>
 
         <span className="dock-sep" aria-hidden="true" />
-
-        <button
-          type="button"
-          className="dock-btn dock-cta"
-          onClick={() => setRequestOpen(true)}
-        >
-          <Plus size={14} /> Issue Pass
-        </button>
 
         <button
           type="button"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Lock, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Code2, Copy, Lock, ShieldAlert } from 'lucide-react';
 import { api } from '../api/client';
 import type {
   DashboardPayload,
@@ -24,6 +24,9 @@ export function PostureRulesPage({
 }: PostureRulesPageProps) {
   const [selectedRule, setSelectedRule] = useState<TemporalRuleItem | null>(rules[0] ?? null);
   const [fmt, setFmt] = useState<'yaml' | 'sigma'>('yaml');
+  const [openDiffRole, setOpenDiffRole] = useState<string | null>(null);
+  const [diffTab, setDiffTab] = useState<'trust' | 'hcl'>('trust');
+  const [busyRole, setBusyRole] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedRule && rules.length > 0) setSelectedRule(rules[0]);
@@ -40,19 +43,33 @@ export function PostureRulesPage({
     onNotify(`${r.id} ${!r.enabled ? 'enabled' : 'disabled'} — activities re-evaluated`);
   };
 
+  const handleConvertZsp = async (roleName: string) => {
+    setBusyRole(roleName);
+    try {
+      const dash = await api.convertRoleZsp(roleName);
+      onDashboardUpdate(dash);
+      setOpenDiffRole(null);
+      onNotify(`Converted ${roleName} to Zero-Standing-Privilege (JIT-Enforced)`);
+    } finally {
+      setBusyRole(null);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
       <div className="stage-section-header">
         <div>
           <div className="eyebrow">ZERO-STANDING-PRIVILEGE &amp; DETECTION-AS-CODE</div>
-          <h1 className="section-title">Role Bypass Ledger &amp; Temporal Rules</h1>
+          <h1 className="section-title">Role Bypass Ledger &amp; ZSP Conversion</h1>
         </div>
       </div>
 
-      {/* ZSP Hairline Ledger Sheet */}
+      {/* ZSP Hairline Ledger Sheet with Actionable Trust Policy Diff & Lab Conversion */}
       <div className="ledger-sheet">
         {rolePostures.map((rp) => {
           const aligned = rp.access_model === 'jit_enforced';
+          const isDiffOpen = openDiffRole === rp.role_name;
+
           return (
             <div key={rp.role_arn} className="ledger-row">
               <div
@@ -79,9 +96,33 @@ export function PostureRulesPage({
                     )}
                   </span>
                 </div>
-                <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
-                  MAX TTL {rp.max_lease_minutes}M
-                </span>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                    MAX TTL {rp.max_lease_minutes}M
+                  </span>
+                  {rp.zsp_conversion && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '4px 9px', fontSize: '0.73rem' }}
+                        onClick={() => setOpenDiffRole(isDiffOpen ? null : rp.role_name)}
+                      >
+                        <Code2 size={12} /> {isDiffOpen ? 'Hide ZSP Diff' : 'ZSP Trust & HCL Diff'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-emerald"
+                        style={{ padding: '4px 10px', fontSize: '0.73rem' }}
+                        disabled={busyRole === rp.role_name}
+                        onClick={() => void handleConvertZsp(rp.role_name)}
+                      >
+                        <CheckCircle2 size={12} /> Convert Role to ZSP
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {rp.standing_principals.length > 0 && (
@@ -98,6 +139,77 @@ export function PostureRulesPage({
               )}
 
               <div style={{ fontSize: '0.79rem', color: 'var(--muted)' }}>{rp.recommended_fix}</div>
+
+              {isDiffOpen && rp.zsp_conversion && (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div className="seg-group">
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={diffTab === 'trust'}
+                        onClick={() => setDiffTab('trust')}
+                      >
+                        BEFORE VS. ZSP TRUST JSON
+                      </button>
+                      <button
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={diffTab === 'hcl'}
+                        onClick={() => setDiffTab('hcl')}
+                      >
+                        TERRAFORM HCL
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 9px', fontSize: '0.72rem' }}
+                      onClick={() => {
+                        const txt =
+                          diffTab === 'trust'
+                            ? JSON.stringify(rp.zsp_conversion!.after_trust_json, null, 2)
+                            : rp.zsp_conversion!.terraform_hcl;
+                        void navigator.clipboard.writeText(txt);
+                        onNotify('Copied ZSP hardening policy');
+                      }}
+                    >
+                      <Copy size={12} /> Copy ZSP Policy
+                    </button>
+                  </div>
+
+                  {diffTab === 'trust' ? (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))',
+                        gap: 10,
+                      }}
+                    >
+                      <div>
+                        <div className="eyebrow" style={{ marginBottom: 4, color: 'var(--crimson)' }}>
+                          CURRENT STANDING ASSUMEROLE TRUST
+                        </div>
+                        <pre className="code-block mono" style={{ maxHeight: 210 }}>
+                          {JSON.stringify(rp.zsp_conversion.before_trust_json, null, 2)}
+                        </pre>
+                      </div>
+                      <div>
+                        <div className="eyebrow" style={{ marginBottom: 4, color: 'var(--emerald)' }}>
+                          ZSP-HARDENED BROKER TRUST (MFA + LEASE TAG)
+                        </div>
+                        <pre className="code-block mono" style={{ maxHeight: 210 }}>
+                          {JSON.stringify(rp.zsp_conversion.after_trust_json, null, 2)}
+                        </pre>
+                      </div>
+                    </div>
+                  ) : (
+                    <pre className="code-block mono" style={{ maxHeight: 220 }}>
+                      {rp.zsp_conversion.terraform_hcl}
+                    </pre>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

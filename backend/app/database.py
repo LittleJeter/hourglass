@@ -49,6 +49,10 @@ class AccessLease(Base):
     revoked_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     revoke_policy_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    is_break_glass: Mapped[bool] = mapped_column(Boolean, default=False)
+    retro_audit_status: Mapped[str] = mapped_column(String(32), default="not_required")
+    retro_audited_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    retro_audit_notes: Mapped[str] = mapped_column(Text, default="")
     audit_trail: Mapped[list] = mapped_column(JSON, default=list)
 
 

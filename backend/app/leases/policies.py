@@ -21,8 +21,13 @@ def build_sts_session_policy(
     expires_at: datetime,
     allowed_cidrs: list[str] | None = None,
     require_mfa: bool = True,
+    is_break_glass: bool = False,
 ) -> dict[str, Any]:
-    """Synthesize an AWS `sts:AssumeRole --policy` Session Policy bounding actions, ARNs, TTL, CIDR, and MFA."""
+    """Synthesize an AWS `sts:AssumeRole --policy` Session Policy bounding actions, ARNs, TTL, CIDR, and MFA.
+
+    When `is_break_glass=True`, injects a non-overridable anti-tampering `Deny` guardrail blocking
+    audit-log disabling, IAM user/key persistence, and KMS key destruction during unapproved emergency sessions.
+    """
     conditions: dict[str, Any] = {
         "DateLessThan": {"aws:CurrentTime": _iso_z(expires_at)},
     }
@@ -40,17 +45,85 @@ def build_sts_session_policy(
         allowed_resources[0] if len(allowed_resources) == 1 else list(allowed_resources)
     )
 
+    statements: list[dict[str, Any]] = [
+        {
+            "Sid": f"HourglassLease{lease_id.replace('-', '')}",
+            "Effect": "Allow",
+            "Action": actions_val or ["sts:GetCallerIdentity"],
+            "Resource": resources_val or ["*"],
+            "Condition": conditions,
+        }
+    ]
+    if is_break_glass:
+        statements.append(
+            {
+                "Sid": "HourglassBreakGlassAntiTamperGuardrail",
+                "Effect": "Deny",
+                "Action": [
+                    "cloudtrail:StopLogging",
+                    "cloudtrail:DeleteTrail",
+                    "cloudtrail:UpdateTrail",
+                    "guardduty:DeleteDetector",
+                    "iam:CreateUser",
+                    "iam:CreateAccessKey",
+                    "iam:DeleteRole",
+                    "kms:ScheduleKeyDeletion",
+                ],
+                "Resource": "*",
+            }
+        )
+
     return {
+        "Version": "2012-10-17",
+        "Statement": statements,
+    }
+
+
+def build_zsp_trust_conversion(*, account_id: str, role_name: str, standing_principals: list[str], max_lease_minutes: int) -> dict[str, Any]:
+    """Synthesize Before vs. ZSP-Hardened `AssumeRolePolicyDocument` JSON and Terraform HCL."""
+    import json
+
+    standing_arns = [
+        f"arn:aws:iam::{account_id}:user/{p.split('@')[0]}" for p in standing_principals
+    ]
+    before_trust = {
         "Version": "2012-10-17",
         "Statement": [
             {
-                "Sid": f"HourglassLease{lease_id.replace('-', '')}",
+                "Sid": "LegacyStandingHumanAndBotTrust",
                 "Effect": "Allow",
-                "Action": actions_val or ["sts:GetCallerIdentity"],
-                "Resource": resources_val or ["*"],
-                "Condition": conditions,
+                "Principal": {"AWS": standing_arns or [f"arn:aws:iam::{account_id}:root"]},
+                "Action": "sts:AssumeRole",
             }
         ],
+    }
+    after_trust = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "HourglassZeroStandingPrivilegeBrokerOnly",
+                "Effect": "Allow",
+                "Principal": {"AWS": f"arn:aws:iam::{account_id}:role/HourglassJITBrokerRole"},
+                "Action": ["sts:AssumeRole", "sts:TagSession"],
+                "Condition": {
+                    "Bool": {"aws:MultiFactorAuthPresent": "true"},
+                    "StringLike": {"aws:RequestTag/HourglassLeaseId": "HG-*"},
+                },
+            }
+        ],
+    }
+    max_sec = max(900, min(max_lease_minutes * 60, 14400))
+    hcl = (
+        f'resource "aws_iam_role" "{role_name.lower()}" {{\n'
+        f'  name                 = "{role_name}"\n'
+        f"  max_session_duration = {max_sec}\n"
+        f"  assume_role_policy   = jsonencode({json.dumps(after_trust, indent=2)})\n"
+        f"}}\n"
+    )
+    return {
+        "before_trust_json": before_trust,
+        "after_trust_json": after_trust,
+        "terraform_hcl": hcl,
     }
 
 

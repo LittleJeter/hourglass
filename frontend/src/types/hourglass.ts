@@ -15,6 +15,27 @@ export interface LeaseAuditItem {
   note: string;
 }
 
+export interface FlightRecorder {
+  total_calls: number;
+  covered_calls: number;
+  breach_calls: number;
+  observed_ips: string[];
+  used_action_patterns: string[];
+  unused_action_patterns: string[];
+  concrete_invoked_actions: string[];
+  utilization_state: 'pending' | 'unused_pass' | 'over_scoped' | 'right_sized';
+  right_sizing_recommendation: string;
+  calls: Array<{
+    event_id: string;
+    event_time: string;
+    action: string;
+    resource_arn: string;
+    source_ip: string | null;
+    verdict: TemporalVerdict;
+    delta_seconds: number;
+  }>;
+}
+
 export interface LeasePass {
   lease_id: string;
   principal: string;
@@ -38,12 +59,17 @@ export interface LeasePass {
   revoked_at: string | null;
   revoked_by: string | null;
   revocation_reason: string | null;
+  is_break_glass: boolean;
+  retro_audit_status: 'not_required' | 'pending_retro_audit' | 'retro_verified';
+  retro_audited_by: string | null;
+  retro_audit_notes: string;
   remaining_seconds: number;
   session_policy_json: Record<string, unknown> | null;
   assume_role_cli: string | null;
   revoke_policy_json: Record<string, unknown> | null;
   kill_switch_cli: string | null;
   audit_trail: LeaseAuditItem[];
+  flight_recorder?: FlightRecorder;
 }
 
 export interface ReconciledActivity {
@@ -103,6 +129,26 @@ export interface RolePostureItem {
   max_lease_minutes: number;
   requires_dual_control: boolean;
   recommended_fix: string;
+  zsp_conversion?: {
+    before_trust_json: Record<string, unknown>;
+    after_trust_json: Record<string, unknown>;
+    terraform_hcl: string;
+  } | null;
+}
+
+export interface IdentityProfileItem {
+  principal: string;
+  trust_posture: 'shadow_bypass' | 'drift_history' | 'clean_track_record';
+  total_leases: number;
+  active_leases: number;
+  covered_calls: number;
+  post_expiry_calls: number;
+  scope_or_ip_escapes: number;
+  shadow_calls: number;
+  pending_retro_audits: number;
+  standing_bypass_roles: string[];
+  cosigner_guidance: string;
+  lease_ids: string[];
 }
 
 export interface SwimlaneTrack {
@@ -140,6 +186,8 @@ export interface DashboardPayload {
     standing_bypass_roles: number;
     active_rules: number;
     total_rules: number;
+    pending_retro_audits?: number;
+    over_scoped_passes?: number;
   };
   swimlane: {
     window_start: string;
@@ -151,6 +199,7 @@ export interface DashboardPayload {
   alerts: ViolationAlertItem[];
   activities: ReconciledActivity[];
   role_postures: RolePostureItem[];
+  identities: IdentityProfileItem[];
   invariants: Array<{ name: string; detail: string }>;
   unmodeled_boundaries: Array<{ area: string; detail: string }>;
 }

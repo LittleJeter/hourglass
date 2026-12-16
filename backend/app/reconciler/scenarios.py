@@ -166,7 +166,7 @@ def build_incident_drift_mix(anchor: datetime) -> dict[str, Any]:
                     {"action": "approved", "actor": "lead.marcus@acme.io", "at": _iso(t - timedelta(minutes=22)), "note": "Dual-control approved"},
                 ],
             },
-            # 2. Expired break-glass lease where cached STS token kept running +14m and +18m AFTER expiry!
+            # 2. Expired SEV-1 break-glass lease where cached STS token kept running +14m after expiry & awaits retro-audit!
             {
                 "lease_id": "HG-204",
                 "principal": "sre.maya@acme.io",
@@ -176,21 +176,22 @@ def build_incident_drift_mix(anchor: datetime) -> dict[str, Any]:
                 "tier": "tier0_prod",
                 "status": "expired",
                 "ticket_id": "INC-4821",
-                "reason": "Emergency RDS parameter tuning for orders-primary replication lag",
+                "reason": "SEV-1 emergency RDS parameter tuning for orders-primary replication lag",
                 "requested_by": "sre.maya@acme.io",
-                "approved_by": "lead.marcus@acme.io",
-                "duration_minutes": 60,
-                "allowed_actions": ["rds:ModifyDBInstance", "rds:Describe*"],
+                "approved_by": "SEV1-BREAK-GLASS-OVERRIDE",
+                "duration_minutes": 15,
+                "allowed_actions": ["rds:ModifyDBInstance", "rds:Describe*", "rds:RebootDBInstance"],
                 "allowed_resources": [f"arn:aws:rds:us-east-1:{ACCT}:db:orders-primary"],
                 "allowed_cidrs": ["198.51.100.0/24"],
                 "require_mfa": True,
-                "requested_at": t - timedelta(minutes=92),
-                "starts_at": t - timedelta(minutes=88),
+                "is_break_glass": True,
+                "retro_audit_status": "pending_retro_audit",
+                "requested_at": t - timedelta(minutes=44),
+                "starts_at": t - timedelta(minutes=43),
                 "expires_at": t - timedelta(minutes=28),
                 "audit_trail": [
-                    {"action": "requested", "actor": "sre.maya@acme.io", "at": _iso(t - timedelta(minutes=92)), "note": "Requested 60m emergency RDS lease"},
-                    {"action": "approved", "actor": "lead.marcus@acme.io", "at": _iso(t - timedelta(minutes=88)), "note": "Approved for INC-4821"},
-                    {"action": "expired", "actor": "system.hourglass", "at": _iso(t - timedelta(minutes=28)), "note": "60m TTL elapsed"},
+                    {"action": "break_glass_activated", "actor": "sre.maya@acme.io", "at": _iso(t - timedelta(minutes=43)), "note": "SEV-1 15m emergency break-glass override activated; mandatory peer retro-audit queued"},
+                    {"action": "expired", "actor": "system.hourglass", "at": _iso(t - timedelta(minutes=28)), "note": "15m break-glass TTL elapsed"},
                 ],
             },
             # 3. Active lease currently being abused out-of-scope AND from external IP!
@@ -246,16 +247,16 @@ def build_incident_drift_mix(anchor: datetime) -> dict[str, Any]:
             },
         ],
         "events": [
-            # In-window clean call on HG-204 (55m ago)
+            # In-window clean call on HG-204 (36m ago, inside [t-43m, t-28m])
             _ct_event(
                 event_id="evt-maya-inwin-01",
-                at=t - timedelta(minutes=62),
+                at=t - timedelta(minutes=36),
                 principal="sre.maya@acme.io",
                 role_name="ProdDatabaseBreakGlass",
                 event_source="rds.amazonaws.com",
                 event_name="ModifyDBInstance",
                 request_parameters={"dBInstanceIdentifier": "orders-primary"},
-                token_issued_at=t - timedelta(minutes=86),
+                token_issued_at=t - timedelta(minutes=42),
             ),
             # POST-EXPIRY lingering STS token calls on HG-204 (+14m and +18m after expiry!)
             _ct_event(

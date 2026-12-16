@@ -171,3 +171,108 @@ def test_custom_lease_creation_pre_window_call_and_report_export(client: TestCli
     rep = client.get("/api/v1/export/report").json()
     assert "# Hourglass JIT Privilege & Temporal SOC Audit Report" in rep["markdown"]
     assert "leases" in rep["json_report"]
+
+
+def test_flight_recorder_break_glass_retro_audit_zsp_conversion_and_extensions(client: TestClient):
+    dash = client.get("/api/v1/dashboard").json()
+
+    # 1. Flight Recorder & Scope Right-Sizing on HG-204 (sre.maya@acme.io)
+    hg_204 = next(ls for ls in dash["leases"] if ls["lease_id"] == "HG-204")
+    fr = hg_204["flight_recorder"]
+    assert fr["total_calls"] == 2
+    assert fr["covered_calls"] == 1
+    assert fr["breach_calls"] == 1
+    assert "rds:ModifyDBInstance" in fr["used_action_patterns"]
+    assert "rds:RebootDBInstance" in fr["unused_action_patterns"]
+    assert fr["utilization_state"] == "over_scoped"
+    assert hg_204["is_break_glass"] is True
+    assert hg_204["retro_audit_status"] == "pending_retro_audit"
+
+    # Self-retro-audit by requester sre.maya@acme.io is strictly rejected!
+    self_retro = client.post(
+        "/api/v1/leases/HG-204/retro-audit",
+        json={"reviewer": "sre.maya@acme.io", "notes": "LGTM"},
+    )
+    assert self_retro.status_code == 400
+    assert "Dual-control violation" in self_retro.json()["detail"]
+
+    # Peer retro-audit by lead.marcus@acme.io succeeds
+    peer_retro = client.post(
+        "/api/v1/leases/HG-204/retro-audit",
+        json={"reviewer": "lead.marcus@acme.io", "notes": "Reviewed RDS parameter change; flagged post-expiry snapshot"},
+    )
+    assert peer_retro.status_code == 200
+    hg_204_after = next(ls for ls in peer_retro.json()["leases"] if ls["lease_id"] == "HG-204")
+    assert hg_204_after["retro_audit_status"] == "retro_verified"
+
+    # 2. SEV-1 Emergency Break-Glass issuance: >15m rejected, <=15m activates immediately with anti-tamper Deny!
+    too_long_bg = client.post(
+        "/api/v1/leases",
+        json={
+            "principal": "sre.priya@acme.io",
+            "role_name": "ProdDatabaseBreakGlass",
+            "tier": "tier0_prod",
+            "ticket_id": "INC-5001",
+            "reason": "SEV-1 DB failover",
+            "duration_minutes": 60,
+            "allowed_actions": ["rds:*"],
+            "allowed_resources": ["*"],
+            "is_break_glass": True,
+        },
+    )
+    assert too_long_bg.status_code == 400
+
+    valid_bg = client.post(
+        "/api/v1/leases",
+        json={
+            "principal": "sre.priya@acme.io",
+            "role_name": "ProdDatabaseBreakGlass",
+            "tier": "tier0_prod",
+            "ticket_id": "INC-5001",
+            "reason": "SEV-1 DB failover",
+            "duration_minutes": 15,
+            "allowed_actions": ["rds:RebootDBInstance"],
+            "allowed_resources": ["*"],
+            "is_break_glass": True,
+        },
+    )
+    assert valid_bg.status_code == 200
+    bg_pass = next(
+        ls for ls in valid_bg.json()["leases"] if ls["ticket_id"] == "INC-5001"
+    )
+    assert bg_pass["status"] == "active"
+    assert bg_pass["retro_audit_status"] == "pending_retro_audit"
+    deny_stmt = bg_pass["session_policy_json"]["Statement"][1]
+    assert deny_stmt["Effect"] == "Deny"
+    assert "cloudtrail:StopLogging" in deny_stmt["Action"]
+
+    # 3. Dual-Control +15m Lease Extension on HG-208 (sre.priya@acme.io)
+    self_ext = client.post(
+        "/api/v1/leases/HG-208/extend",
+        json={"approver": "sre.priya@acme.io", "extend_minutes": 15},
+    )
+    assert self_ext.status_code == 400
+
+    peer_ext = client.post(
+        "/api/v1/leases/HG-208/extend",
+        json={"approver": "lead.marcus@acme.io", "extend_minutes": 15},
+    )
+    assert peer_ext.status_code == 200
+    hg_208_ext = next(ls for ls in peer_ext.json()["leases"] if ls["lease_id"] == "HG-208")
+    assert hg_208_ext["duration_minutes"] == 75
+
+    # 4. ZSP Trust Conversion Diffs + Convert Role to ZSP + Identity Temporal Profiles
+    kms_role = next(
+        r for r in dash["role_postures"] if r["role_name"] == "ProdPaymentsKMSAdmin"
+    )
+    assert kms_role["zsp_conversion"]["terraform_hcl"] != ""
+    assert kms_role["zsp_conversion"]["after_trust_json"]["Statement"][0]["Sid"] == "HourglassZeroStandingPrivilegeBrokerOnly"
+
+    conv = client.post("/api/v1/roles/ProdPaymentsKMSAdmin/convert-zsp")
+    assert conv.status_code == 200
+    assert conv.json()["kpis"]["standing_bypass_roles"] == 1
+
+    identities = {i["principal"]: i for i in dash["identities"]}
+    assert identities["dev.jordan@acme.io"]["trust_posture"] == "shadow_bypass"
+    assert identities["sre.maya@acme.io"]["trust_posture"] == "drift_history"
+    assert identities["sre.priya@acme.io"]["trust_posture"] == "clean_track_record"
