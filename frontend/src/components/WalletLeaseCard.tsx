@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
-  Clock,
   Copy,
   FileCode2,
   OctagonX,
   ShieldCheck,
-  Ticket,
   XCircle,
 } from 'lucide-react';
 import type { LeasePass } from '../types/hourglass';
@@ -39,64 +37,199 @@ export function WalletLeaseCard({
   const [showPolicy, setShowPolicy] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const statusTag =
+  const statusStamp =
     lease.status === 'active'
-      ? { label: 'LIVE PASS', cls: 'tag-emerald' }
+      ? { label: 'ACTIVE LEASE', cls: 'tag-emerald' }
       : lease.status === 'pending'
-        ? { label: 'AWAITING DUAL-CONTROL', cls: 'tag-amber' }
+        ? { label: 'PENDING CO-SIGNER', cls: 'tag-amber' }
         : lease.status === 'revoked'
-          ? { label: 'REVOKED · KILL-SWITCH', cls: 'tag-crimson' }
+          ? { label: 'REVOKED · CUTOFF', cls: 'tag-crimson' }
           : lease.status === 'denied'
             ? { label: 'DENIED', cls: 'tag-crimson' }
-            : { label: 'EXPIRED', cls: '' };
+            : { label: 'TTL EXPIRED', cls: '' };
 
-  const timeHeadline =
+  const stubBigNumber =
     lease.status === 'active'
-      ? `${formatSecondsSpan(lease.remaining_seconds)} left`
+      ? formatSecondsSpan(lease.remaining_seconds)
       : lease.status === 'pending'
-        ? `${lease.duration_minutes}m requested`
+        ? `${lease.duration_minutes}m`
         : lease.status === 'expired'
-          ? `Expired ${formatSecondsSpan(lease.remaining_seconds)} ago`
+          ? `-${formatSecondsSpan(lease.remaining_seconds)}`
+          : lease.status.toUpperCase();
+
+  const stubSubLabel =
+    lease.status === 'active'
+      ? 'REMAINING TTL'
+      : lease.status === 'pending'
+        ? 'REQUESTED WINDOW'
+        : lease.status === 'expired'
+          ? 'ELAPSED PAST EXPIRY'
           : lease.status === 'revoked'
-            ? `Revoked ${formatUtcClock(lease.revoked_at)} UTC`
-            : 'Denied';
+            ? `CUTOFF ${formatUtcClock(lease.revoked_at)} UTC`
+            : 'NO TOKEN ISSUED';
 
   const activeJsonObj = lease.revoke_policy_json ?? lease.session_policy_json;
   const activeCli = lease.kill_switch_cli ?? lease.assume_role_cli;
 
   return (
     <article
-      className={`wallet-pass pass-${lease.status}`}
+      className={`boarding-ticket pass-${lease.status}`}
       style={
         highlighted
-          ? { outline: '2px solid var(--indigo)', outlineOffset: 2 }
+          ? { outline: '2.5px solid var(--crimson)', outlineOffset: 2 }
           : undefined
       }
     >
-      {/* Top Pass Header */}
-      <div className="wallet-pass-top">
-        <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
-            <span className={`tag ${statusTag.cls}`}>{statusTag.label}</span>
-            <span className="tag mono">
-              <Ticket size={11} /> {lease.ticket_id}
-            </span>
-            <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--faint)' }}>
-              {lease.lease_id}
-            </span>
+      {/* Left Status Color Spine */}
+      <div className="ticket-spine" />
+
+      {/* Main Boarding-Pass Leaf */}
+      <div className="ticket-main">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span className={`tag ${statusStamp.cls}`}>{statusStamp.label}</span>
+            <span className="tag mono">PASS {lease.lease_id}</span>
+            <span className="tag mono">TICKET {lease.ticket_id}</span>
           </div>
-          <div style={{ fontWeight: 700, fontSize: '1.02rem', letterSpacing: '-0.02em' }}>
-            {lease.role_name}
-          </div>
-          <div style={{ fontSize: '0.79rem', color: 'var(--muted)' }}>{lease.principal}</div>
+          <span className="mono tabular" style={{ fontSize: '0.73rem', color: 'var(--muted)', fontWeight: 650 }}>
+            {lease.starts_at
+              ? `WINDOW ${formatUtcClock(lease.starts_at)} → ${formatUtcClock(lease.expires_at)} UTC`
+              : `TIER · ${lease.tier.replace('_', ' ').toUpperCase()}`}
+          </span>
         </div>
 
-        <div style={{ textAlign: 'end' }}>
+        <div>
+          <div style={{ fontSize: '1.08rem', fontWeight: 780, letterSpacing: '-0.02em' }}>
+            {lease.role_name}
+          </div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+            Holder: <strong style={{ color: 'var(--text)' }}>{lease.principal}</strong> — {lease.reason}
+          </div>
+        </div>
+
+        {/* Dual-Control Co-Signer Row & Scope Stamps */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            paddingTop: 6,
+            borderBlockStart: '1px solid var(--border)',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {lease.allowed_actions.map((act) => (
+              <span key={act} className="tag tag-indigo mono">
+                {act}
+              </span>
+            ))}
+            {lease.allowed_cidrs.map((cidr) => (
+              <span key={cidr} className="tag mono">
+                {cidr}
+              </span>
+            ))}
+            {lease.require_mfa && <span className="tag tag-emerald">MFA</span>}
+          </div>
+
+          <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+            CO-SIGNER:{' '}
+            <strong style={{ color: 'var(--text)' }}>
+              {lease.approved_by ? lease.approved_by.split('@')[0] : 'AWAITING PEER'}
+            </strong>
+          </div>
+        </div>
+
+        <div className="mono" style={{ fontSize: '0.71rem', color: 'var(--faint)' }}>
+          SCOPE ARN: {lease.allowed_resources.join(', ')}
+        </div>
+
+        {/* Pending Dual-Control Reviewer Selector */}
+        {lease.status === 'pending' && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+              paddingTop: 6,
+              borderBlockStart: '1px dashed var(--border-strong)',
+            }}
+          >
+            <label
+              htmlFor={`approver-${lease.lease_id}`}
+              className="eyebrow"
+              style={{ color: 'var(--text)' }}
+            >
+              CO-SIGN AS:
+            </label>
+            <select
+              id={`approver-${lease.lease_id}`}
+              className="select"
+              value={approver}
+              onChange={(e) => setApprover(e.target.value)}
+              style={{ flex: 1, padding: '5px 8px', fontSize: '0.76rem' }}
+            >
+              {APPROVER_PERSONAS.map((p) => (
+                <option key={p} value={p}>
+                  {p} {p === lease.requested_by ? '(Self — Blocked by Dual-Control)' : '(Peer)'}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Expandable STS Session Policy / Kill-Switch JSON */}
+        {showPolicy && activeJsonObj && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className="eyebrow">
+                {lease.revoke_policy_json
+                  ? 'AWSREVOKEOLDERSESSIONS CUTOFF POLICY'
+                  : 'EPHEMERAL STS:ASSUMEROLE SESSION POLICY'}
+              </span>
+              {activeCli && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '3px 8px', fontSize: '0.7rem' }}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(activeCli);
+                    onNotify('Copied AWS CLI command');
+                  }}
+                >
+                  <Copy size={11} /> Copy CLI
+                </button>
+              )}
+            </div>
+            <pre className="code-block mono" style={{ maxHeight: 185 }}>
+              {JSON.stringify(activeJsonObj, null, 2)}
+            </pre>
+          </div>
+        )}
+      </div>
+
+      {/* Right Perforated Tear-Off Stub */}
+      <div className="ticket-stub">
+        <div>
+          <div className="eyebrow">{stubSubLabel}</div>
           <div
             className="tabular"
             style={{
-              fontWeight: 720,
-              fontSize: '0.96rem',
+              fontSize: '1.68rem',
+              fontWeight: 800,
+              letterSpacing: '-0.04em',
+              lineHeight: 1.1,
+              marginTop: 2,
               color:
                 lease.status === 'active'
                   ? 'var(--emerald)'
@@ -107,114 +240,19 @@ export function WalletLeaseCard({
                       : 'var(--muted)',
             }}
           >
-            {timeHeadline}
-          </div>
-          <div className="mono tabular" style={{ fontSize: '0.7rem', color: 'var(--faint)' }}>
-            {lease.starts_at
-              ? `${formatUtcClock(lease.starts_at)} → ${formatUtcClock(lease.expires_at)} UTC`
-              : `TTL ${lease.duration_minutes}m`}
-          </div>
-        </div>
-      </div>
-
-      {/* Perforated Apple Wallet Cutout Divider */}
-      <div className="wallet-notch-divider" />
-
-      {/* Pass Body */}
-      <div className="wallet-pass-body">
-        <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>{lease.reason}</div>
-
-        {/* Dual-Control Provenance Row */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: 8,
-            padding: '8px 10px',
-            borderRadius: 11,
-            background: 'var(--card-alt)',
-            fontSize: '0.74rem',
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div style={{ color: 'var(--faint)', fontSize: '0.68rem', fontWeight: 600 }}>
-              REQUESTER
-            </div>
-            <div className="mono" style={{ fontWeight: 600 }}>
-              {lease.requested_by.split('@')[0]}
-            </div>
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ color: 'var(--faint)', fontSize: '0.68rem', fontWeight: 600 }}>
-              DUAL-CONTROL APPROVER
-            </div>
-            <div className="mono" style={{ fontWeight: 600 }}>
-              {lease.approved_by ? lease.approved_by.split('@')[0] : 'Pending Peer Review'}
-            </div>
+            {stubBigNumber}
           </div>
         </div>
 
-        {/* Pinned Scope Contract */}
+        <div className="ticket-barcode" aria-hidden="true" />
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: '0.7rem', fontWeight: 650, color: 'var(--faint)' }}>
-            PINNED SESSION SCOPE
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {lease.allowed_actions.map((act) => (
-              <span key={act} className="tag tag-indigo mono">
-                {act}
-              </span>
-            ))}
-            {lease.allowed_cidrs.map((cidr) => (
-              <span key={cidr} className="tag mono">
-                CIDR {cidr}
-              </span>
-            ))}
-            {lease.require_mfa && <span className="tag tag-emerald">MFA Required</span>}
-          </div>
-          <div className="mono" style={{ fontSize: '0.71rem', color: 'var(--muted)' }}>
-            ARN: {lease.allowed_resources.join(', ')}
-          </div>
-        </div>
-
-        {/* Pending Approval Dual-Control Bar */}
-        {lease.status === 'pending' && (
-          <div
-            style={{
-              marginTop: 'auto',
-              paddingTop: 10,
-              borderBlockStart: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <label
-                htmlFor={`approver-${lease.lease_id}`}
-                style={{ fontSize: '0.73rem', color: 'var(--muted)', fontWeight: 600 }}
-              >
-                Act as Reviewer:
-              </label>
-              <select
-                id={`approver-${lease.lease_id}`}
-                className="select"
-                value={approver}
-                onChange={(e) => setApprover(e.target.value)}
-                style={{ flex: 1, padding: '5px 8px', fontSize: '0.76rem' }}
-              >
-                {APPROVER_PERSONAS.map((p) => (
-                  <option key={p} value={p}>
-                    {p} {p === lease.requested_by ? '(Self — Blocked by Dual-Control)' : '(Peer)'}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {lease.status === 'pending' ? (
+            <div style={{ display: 'flex', gap: 6 }}>
               <button
                 type="button"
                 className="btn btn-emerald"
-                style={{ flex: 1 }}
+                style={{ flex: 1, padding: '6px 8px', fontSize: '0.75rem' }}
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -225,11 +263,12 @@ export function WalletLeaseCard({
                   }
                 }}
               >
-                <CheckCircle2 size={14} /> Approve Pass
+                <CheckCircle2 size={13} /> Approve
               </button>
               <button
                 type="button"
                 className="btn"
+                style={{ padding: '6px 8px', fontSize: '0.75rem' }}
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -240,98 +279,51 @@ export function WalletLeaseCard({
                   }
                 }}
               >
-                <XCircle size={14} /> Deny
+                <XCircle size={13} /> Deny
               </button>
             </div>
-          </div>
-        )}
-
-        {/* Active / Expired / Revoked Footer Controls */}
-        {lease.status !== 'pending' && (
-          <div
-            style={{
-              marginTop: 'auto',
-              paddingTop: 10,
-              borderBlockStart: '1px solid var(--border)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            {activeJsonObj ? (
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '5px 10px', fontSize: '0.75rem' }}
-                onClick={() => setShowPolicy((v) => !v)}
-              >
-                <FileCode2 size={13} />{' '}
-                {lease.revoke_policy_json ? 'Revoke Policy JSON' : 'STS Session Policy'}
-              </button>
-            ) : (
-              <span style={{ fontSize: '0.73rem', color: 'var(--faint)' }}>
-                <Clock size={12} /> No STS token minted
-              </span>
-            )}
-
-            {(lease.status === 'active' || lease.status === 'expired') && (
-              <button
-                type="button"
-                className="btn btn-danger"
-                style={{ padding: '5px 11px', fontSize: '0.75rem' }}
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onRevoke(lease.lease_id);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <OctagonX size={13} />{' '}
-                {lease.status === 'active' ? 'Slam-Shut Revoke' : 'Invalidate Old STS'}
-              </button>
-            )}
-
-            {lease.status === 'revoked' && (
-              <span className="tag tag-crimson">
-                <ShieldCheck size={12} /> STS Cutoff Active
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Expandable STS Session Policy / Kill-Switch Policy Drawer */}
-        {showPolicy && activeJsonObj && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: '0.72rem', fontWeight: 650, color: 'var(--muted)' }}>
-                {lease.revoke_policy_json
-                  ? 'AWSRevokeOlderSessions Inline Deny Policy'
-                  : 'Ephemeral sts:AssumeRole Session Policy'}
-              </span>
-              {activeCli && (
+          ) : (
+            <>
+              {activeJsonObj && (
                 <button
                   type="button"
                   className="btn"
-                  style={{ padding: '3px 8px', fontSize: '0.71rem' }}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(activeCli);
-                    onNotify('Copied AWS CLI command');
-                  }}
+                  style={{ width: '100%', padding: '5px 8px', fontSize: '0.74rem' }}
+                  onClick={() => setShowPolicy((v) => !v)}
                 >
-                  <Copy size={11} /> Copy CLI
+                  <FileCode2 size={13} />{' '}
+                  {lease.revoke_policy_json ? 'Revoke Policy' : 'Session Policy'}
                 </button>
               )}
-            </div>
-            <pre className="code-block mono" style={{ maxHeight: 190 }}>
-              {JSON.stringify(activeJsonObj, null, 2)}
-            </pre>
-          </div>
-        )}
+
+              {(lease.status === 'active' || lease.status === 'expired') && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  style={{ width: '100%', padding: '5px 8px', fontSize: '0.74rem' }}
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await onRevoke(lease.lease_id);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <OctagonX size={13} />{' '}
+                  {lease.status === 'active' ? 'Tear & Revoke' : 'Invalidate STS'}
+                </button>
+              )}
+
+              {lease.status === 'revoked' && (
+                <span className="tag tag-crimson" style={{ justifyContent: 'center' }}>
+                  <ShieldCheck size={12} /> STS CUTOFF ACTIVE
+                </span>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </article>
   );

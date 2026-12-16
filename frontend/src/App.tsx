@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CalendarClock,
   Copy,
   Download,
   FileText,
-  Hourglass as HourglassIcon,
   Moon,
   Plus,
   RotateCcw,
@@ -12,10 +10,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sun,
+  Ticket,
   UploadCloud,
   X,
 } from 'lucide-react';
 import { api } from './api/client';
+import { ChronometerDial } from './components/ChronometerDial';
 import { RequestLeaseDialog } from './components/RequestLeaseDialog';
 import { TemporalSwimlane } from './components/TemporalSwimlane';
 import { WalletLeaseCard } from './components/WalletLeaseCard';
@@ -29,22 +29,21 @@ import type {
 } from './types/hourglass';
 
 type ViewTab = 'passes' | 'violations' | 'posture' | 'replay';
-type Scheme = 'system' | 'light' | 'dark';
+type Scheme = 'light' | 'dark';
 
 function readScheme(): Scheme {
   try {
     const s = localStorage.getItem('hourglass-color-scheme');
-    if (s === 'light' || s === 'dark') return s;
+    if (s === 'dark') return 'dark';
   } catch {}
-  return 'system';
+  return 'light';
 }
 
 function applyScheme(next: Scheme) {
   const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) meta.setAttribute('content', next === 'system' ? 'light dark' : next);
+  if (meta) meta.setAttribute('content', next);
   try {
-    if (next === 'system') localStorage.removeItem('hourglass-color-scheme');
-    else localStorage.setItem('hourglass-color-scheme', next);
+    localStorage.setItem('hourglass-color-scheme', next);
   } catch {}
 }
 
@@ -147,12 +146,11 @@ export function App() {
     notify(`Downloaded ${a.download}`);
   };
 
-  const cycleScheme = () => {
-    const order: Scheme[] = ['system', 'light', 'dark'];
-    const next = order[(order.indexOf(scheme) + 1) % order.length];
+  const toggleScheme = () => {
+    const next: Scheme = scheme === 'light' ? 'dark' : 'light';
     setScheme(next);
     applyScheme(next);
-    notify(`Appearance: ${next}`);
+    notify(`Paper stock: ${next === 'light' ? 'Archival Daylight' : 'Obsidian Ink'}`);
   };
 
   const kpis = dashboard?.kpis;
@@ -161,7 +159,7 @@ export function App() {
     {
       id: 'new-lease',
       group: 'Action',
-      label: 'Request New Scoped JIT Access Pass',
+      label: 'Issue New Scoped JIT Access Ticket',
       run: () => setRequestOpen(true),
     },
     {
@@ -178,7 +176,7 @@ export function App() {
         const d = await api.activateScenario(sc.slug);
         setDashboard(d);
         await refreshRules();
-        notify(`Loaded scenario: ${sc.name}`);
+        notify(`Scenario: ${sc.name}`);
       },
     })),
     ...(dashboard?.leases ?? []).map((ls) => ({
@@ -199,30 +197,93 @@ export function App() {
   ].filter((x) => !paletteQuery || x.label.toLowerCase().includes(paletteQuery.toLowerCase()));
 
   return (
-    <div className="hg-shell">
-      {/* Centered Floating Capsule Header */}
-      <header className="hg-topbar">
-        <div className="hg-topbar-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div className="hg-brand">
-              <span className="hg-brand-badge">
-                <HourglassIcon size={16} strokeWidth={2.3} />
+    <>
+      {error && (
+        <div style={{ padding: '12px 24px', color: 'var(--crimson)', borderBlockEnd: '2px solid var(--crimson)' }}>
+          <strong>API Error:</strong> {error}
+        </div>
+      )}
+
+      {dashboard && (
+        <div className="chrono-shell">
+          {/* Left Sticky Chronometer & Ledger Tower (Zero Top Navbar!) */}
+          <aside className="chrono-tower" aria-label="Chronometer & Scenario Tower">
+            <div className="tower-masthead">
+              <div className="tower-wordmark">
+                <span className="tower-dot" />
+                <span>HOURGLASS</span>
+              </div>
+              <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--muted)' }}>
+                JIT // ZSP
               </span>
-              <span>Hourglass</span>
             </div>
 
-            {dashboard && (
+            {/* Precision 300-Degree Radial Watch-Bezel Dial */}
+            <ChronometerDial
+              swimlane={dashboard.swimlane}
+              leases={dashboard.leases}
+              activities={dashboard.activities}
+            />
+
+            {/* Hairline Editorial Stat Ledger */}
+            <div className="tower-ledger">
+              <div className="tower-stat">
+                <div className="tower-stat-num tabular" style={{ color: 'var(--emerald)' }}>
+                  {dashboard.kpis.active_leases}
+                </div>
+                <div className="tower-stat-lbl">Live Passes</div>
+              </div>
+              <div className="tower-stat">
+                <div
+                  className="tower-stat-num tabular"
+                  style={{
+                    color:
+                      dashboard.kpis.open_violations > 0 ? 'var(--crimson)' : 'var(--emerald)',
+                  }}
+                >
+                  {dashboard.kpis.open_violations}
+                </div>
+                <div className="tower-stat-lbl">Open Breaches</div>
+              </div>
+              <div className="tower-stat">
+                <div
+                  className="tower-stat-num tabular"
+                  style={{
+                    color: dashboard.kpis.post_expiry_calls > 0 ? 'var(--crimson)' : undefined,
+                  }}
+                >
+                  {dashboard.kpis.post_expiry_calls}
+                </div>
+                <div className="tower-stat-lbl">Post-Expiry</div>
+              </div>
+              <div className="tower-stat">
+                <div
+                  className="tower-stat-num tabular"
+                  style={{
+                    color: dashboard.kpis.shadow_admin_calls > 0 ? 'var(--crimson)' : undefined,
+                  }}
+                >
+                  {dashboard.kpis.shadow_admin_calls}
+                </div>
+                <div className="tower-stat-lbl">Zero-Lease Shadow</div>
+              </div>
+            </div>
+
+            {/* Scenario Selector & Clock Re-Anchor */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label htmlFor="hg-scenario-select" className="eyebrow">
+                OPERATIONAL TAPE SCENARIO
+              </label>
               <select
+                id="hg-scenario-select"
                 className="select"
-                aria-label="Active temporal scenario"
                 value={dashboard.scenario.active_slug}
                 onChange={async (e) => {
                   const d = await api.activateScenario(e.target.value);
                   setDashboard(d);
                   await refreshRules();
-                  notify(`Scenario: ${d.scenario.name}`);
+                  notify(`Loaded tape: ${d.scenario.name}`);
                 }}
-                style={{ padding: '5px 10px', fontSize: '0.79rem', fontWeight: 600 }}
               >
                 {dashboard.scenario.available.map((sc) => (
                   <option key={sc.slug} value={sc.slug}>
@@ -230,292 +291,233 @@ export function App() {
                   </option>
                 ))}
               </select>
-            )}
+              <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+                {dashboard.scenario.description}
+              </div>
+            </div>
 
-            {dashboard && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => setRequestOpen(true)}
+              >
+                <Plus size={14} /> Issue JIT Pass
+              </button>
               <button
                 type="button"
                 className="btn"
-                style={{ padding: '5px 10px', fontSize: '0.76rem' }}
                 onClick={async () => {
                   const d = await api.resetScenario(dashboard.scenario.active_slug);
                   setDashboard(d);
                   await refreshRules();
-                  notify('Reset scenario clocks, leases, and rule defaults');
+                  notify('Re-anchored scenario clock & reset defaults');
                 }}
-                title="Re-anchor scenario timestamps to live UTC clock"
+                title="Reset scenario & re-anchor UTC clock"
               >
                 <RotateCcw size={13} /> Reset
               </button>
-            )}
-          </div>
-
-          {/* 4-View Capsule Navigation */}
-          <nav className="seg-group" aria-label="Hourglass views">
-            <button
-              type="button"
-              className="seg-btn"
-              aria-current={view === 'passes' ? 'page' : undefined}
-              onClick={() => setView('passes')}
-            >
-              <CalendarClock size={14} /> Timeline &amp; Passes
-              {(kpis?.pending_requests ?? 0) > 0 && (
-                <span className="pip pip-amber tabular">{kpis?.pending_requests}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              className="seg-btn"
-              aria-current={view === 'violations' ? 'page' : undefined}
-              onClick={() => setView('violations')}
-            >
-              <ShieldAlert size={14} /> Violation Triage
-              {(kpis?.open_violations ?? 0) > 0 && (
-                <span className="pip tabular">{kpis?.open_violations}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              className="seg-btn"
-              aria-current={view === 'posture' ? 'page' : undefined}
-              onClick={() => setView('posture')}
-            >
-              <ShieldCheck size={14} /> ZSP &amp; Rules
-            </button>
-            <button
-              type="button"
-              className="seg-btn"
-              aria-current={view === 'replay' ? 'page' : undefined}
-              onClick={() => setView('replay')}
-            >
-              <UploadCloud size={14} /> Replay
-            </button>
-          </nav>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setRequestOpen(true)}
-            >
-              <Plus size={14} /> Request Pass
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleOpenReport()}
-              title="Export Governance & SOC Sign-Off Report"
-            >
-              <FileText size={13} /> Export
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Open Spotlight Command Palette"
-            >
-              <Search size={13} /> <kbd style={{ fontSize: '0.7rem', opacity: 0.75 }}>⌘K</kbd>
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={cycleScheme}
-              aria-label={`Appearance: ${scheme}`}
-              title={`Appearance: ${scheme}`}
-            >
-              {scheme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {error && (
-        <div style={{ padding: '12px 24px', color: 'var(--crimson)', borderBlockEnd: '1px solid var(--border)' }}>
-          <strong>API Error:</strong> {error}
-        </div>
-      )}
-
-      {dashboard && (
-        <main className="hg-main">
-          {/* Top Operational Pulse Strip */}
-          <section className="pulse-grid" aria-label="Temporal Governance KPIs">
-            <div className="pulse-tile">
-              <div className="pulse-label">Active Live Passes</div>
-              <div className="pulse-value tabular" style={{ color: 'var(--emerald)' }}>
-                {dashboard.kpis.active_leases}
-              </div>
-              <div className="pulse-sub">
-                {dashboard.kpis.pending_requests} pending dual-control
-              </div>
             </div>
+          </aside>
 
-            <div className="pulse-tile">
-              <div className="pulse-label">Open SOC Violations</div>
-              <div
-                className="pulse-value tabular"
-                style={{
-                  color:
-                    dashboard.kpis.open_violations > 0 ? 'var(--crimson)' : 'var(--emerald)',
-                }}
-              >
-                {dashboard.kpis.open_violations}
-              </div>
-              <div className="pulse-sub">
-                {dashboard.kpis.covered_calls} in-contract covered calls
-              </div>
-            </div>
-
-            <div className="pulse-tile">
-              <div className="pulse-label">Post-Expiry Token Drift</div>
-              <div
-                className="pulse-value tabular"
-                style={{
-                  color: dashboard.kpis.post_expiry_calls > 0 ? 'var(--crimson)' : undefined,
-                }}
-              >
-                {dashboard.kpis.post_expiry_calls}
-              </div>
-              <div className="pulse-sub">Lingering pre-cutoff STS tokens</div>
-            </div>
-
-            <div className="pulse-tile">
-              <div className="pulse-label">Zero-Lease Shadow Calls</div>
-              <div
-                className="pulse-value tabular"
-                style={{
-                  color: dashboard.kpis.shadow_admin_calls > 0 ? 'var(--crimson)' : undefined,
-                }}
-              >
-                {dashboard.kpis.shadow_admin_calls}
-              </div>
-              <div className="pulse-sub">
-                {dashboard.kpis.standing_bypass_roles} roles with standing bypass
-              </div>
-            </div>
-
-            <div className="pulse-tile">
-              <div className="pulse-label">Scope &amp; IP Escapes</div>
-              <div
-                className="pulse-value tabular"
-                style={{
-                  color:
-                    dashboard.kpis.scope_or_context_escapes > 0 ? 'var(--amber)' : undefined,
-                }}
-              >
-                {dashboard.kpis.scope_or_context_escapes}
-              </div>
-              <div className="pulse-sub">
-                {dashboard.kpis.active_rules}/{dashboard.kpis.total_rules} temporal rules active
-              </div>
-            </div>
-          </section>
-
-          {/* View 1: Hero Calendar Swimlane + Apple Wallet Access Passes */}
-          {view === 'passes' && (
-            <>
-              <TemporalSwimlane
-                swimlane={dashboard.swimlane}
-                onSelectLease={(lid) => setHighlightedLeaseId(lid)}
-              />
-
-              <section>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'baseline',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                    marginBottom: 12,
-                  }}
-                >
+          {/* Right Fluid Stage */}
+          <main className="chrono-stage">
+            {view === 'passes' && (
+              <>
+                <div className="stage-section-header">
                   <div>
-                    <h2 style={{ margin: 0, fontSize: '1.12rem', fontWeight: 700 }}>
-                      JIT Elevation Access Passes
-                    </h2>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                      Dual-control enforced on Tier-0 &amp; production roles · every approved pass mints a time-bounded STS Session Policy
-                    </div>
+                    <div className="eyebrow">TEMPORAL PRIVILEGE GOVERNANCE</div>
+                    <h1 className="section-title">Live Vault &amp; Boarding-Pass Ledger</h1>
+                  </div>
+                  <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+                    {dashboard.kpis.covered_calls} IN-CONTRACT CALLS ·{' '}
+                    {dashboard.kpis.pending_requests} CO-SIGNER QUEUE
                   </div>
                 </div>
 
-                <div className="wallet-grid">
-                  {dashboard.leases.map((ls) => (
-                    <WalletLeaseCard
-                      key={ls.lease_id}
-                      lease={ls}
-                      highlighted={highlightedLeaseId === ls.lease_id}
-                      onNotify={notify}
-                      onApprove={async (leaseId, approver) => {
-                        try {
-                          const d = await api.approveLease(leaseId, approver);
+                <TemporalSwimlane
+                  swimlane={dashboard.swimlane}
+                  onSelectLease={(lid) => setHighlightedLeaseId(lid)}
+                />
+
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'baseline',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                      marginBottom: 10,
+                    }}
+                  >
+                    <span className="eyebrow" style={{ color: 'var(--text)' }}>
+                      ISSUED &amp; PENDING ACCESS TICKETS ({dashboard.leases.length})
+                    </span>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                      Dual-control required · tear stub to revoke &amp; mint AWSRevokeOlderSessions
+                    </span>
+                  </div>
+
+                  <div className="boarding-stack">
+                    {dashboard.leases.map((ls) => (
+                      <WalletLeaseCard
+                        key={ls.lease_id}
+                        lease={ls}
+                        highlighted={highlightedLeaseId === ls.lease_id}
+                        onNotify={notify}
+                        onApprove={async (leaseId, approver) => {
+                          try {
+                            const d = await api.approveLease(leaseId, approver);
+                            setDashboard(d);
+                            notify(`Co-signed ${leaseId} as ${approver}`);
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Approval rejected');
+                          }
+                        }}
+                        onDeny={async (leaseId) => {
+                          const d = await api.denyLease(
+                            leaseId,
+                            'lead.marcus@acme.io',
+                            'Denied during peer review',
+                          );
                           setDashboard(d);
-                          notify(`Approved ${leaseId} as ${approver}`);
-                        } catch (err) {
-                          notify(err instanceof Error ? err.message : 'Approval rejected');
-                        }
-                      }}
-                      onDeny={async (leaseId) => {
-                        const d = await api.denyLease(
-                          leaseId,
-                          'lead.marcus@acme.io',
-                          'Denied during peer review',
-                        );
-                        setDashboard(d);
-                        notify(`Denied ${leaseId}`);
-                      }}
-                      onRevoke={async (leaseId) => {
-                        const d = await api.revokeLease(leaseId);
-                        setDashboard(d);
-                        await refreshRules();
-                        notify(
-                          `Revoked ${leaseId} & generated AWSRevokeOlderSessions cutoff policy`,
-                        );
-                      }}
-                    />
-                  ))}
+                          notify(`Denied ${leaseId}`);
+                        }}
+                        onRevoke={async (leaseId) => {
+                          const d = await api.revokeLease(leaseId);
+                          setDashboard(d);
+                          await refreshRules();
+                          notify(
+                            `Tore stub ${leaseId} & minted AWSRevokeOlderSessions cutoff policy`,
+                          );
+                        }}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </section>
-            </>
-          )}
+              </>
+            )}
 
-          {/* View 2: Violation Triage */}
-          {view === 'violations' && (
-            <ViolationsPage
-              alerts={dashboard.alerts}
-              onUpdated={(d) => {
-                setDashboard(d);
-                void refreshRules();
-              }}
-              onNotify={notify}
-            />
-          )}
+            {view === 'violations' && (
+              <ViolationsPage
+                alerts={dashboard.alerts}
+                onUpdated={(d) => {
+                  setDashboard(d);
+                  void refreshRules();
+                }}
+                onNotify={notify}
+              />
+            )}
 
-          {/* View 3: ZSP Readiness & 10 YAML/Sigma Rules */}
-          {view === 'posture' && (
-            <PostureRulesPage
-              rolePostures={dashboard.role_postures}
-              rules={rules}
-              onDashboardUpdate={setDashboard}
-              onRefreshRules={refreshRules}
-              onNotify={notify}
-            />
-          )}
+            {view === 'posture' && (
+              <PostureRulesPage
+                rolePostures={dashboard.role_postures}
+                rules={rules}
+                onDashboardUpdate={setDashboard}
+                onRefreshRules={refreshRules}
+                onNotify={notify}
+              />
+            )}
 
-          {/* View 4: Custom CloudTrail Replay & Invariants */}
-          {view === 'replay' && (
-            <ReplayPage
-              dashboard={dashboard}
-              onUpdated={(d) => {
-                setDashboard(d);
-                void refreshRules();
-              }}
-              onJumpViolations={() => setView('violations')}
-              onNotify={notify}
-            />
-          )}
-        </main>
+            {view === 'replay' && (
+              <ReplayPage
+                dashboard={dashboard}
+                onUpdated={(d) => {
+                  setDashboard(d);
+                  void refreshRules();
+                }}
+                onJumpViolations={() => setView('violations')}
+                onNotify={notify}
+              />
+            )}
+          </main>
+        </div>
       )}
+
+      {/* Floating Bottom Pill Dock (iPadOS / Dynamic Island Architecture — No Top Navbar!) */}
+      <nav className="floating-dock" aria-label="Hourglass Workspace Dock">
+        <button
+          type="button"
+          className="dock-btn"
+          aria-current={view === 'passes' ? 'page' : undefined}
+          onClick={() => setView('passes')}
+        >
+          <Ticket size={14} /> Live Vault
+          {(kpis?.pending_requests ?? 0) > 0 && (
+            <span className="pip pip-amber tabular">{kpis?.pending_requests}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          aria-current={view === 'violations' ? 'page' : undefined}
+          onClick={() => setView('violations')}
+        >
+          <ShieldAlert size={14} /> Breach Ledger
+          {(kpis?.open_violations ?? 0) > 0 && (
+            <span className="pip tabular">{kpis?.open_violations}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          aria-current={view === 'posture' ? 'page' : undefined}
+          onClick={() => setView('posture')}
+        >
+          <ShieldCheck size={14} /> ZSP &amp; Rules
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          aria-current={view === 'replay' ? 'page' : undefined}
+          onClick={() => setView('replay')}
+        >
+          <UploadCloud size={14} /> Log Replay
+        </button>
+
+        <span className="dock-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="dock-btn dock-cta"
+          onClick={() => setRequestOpen(true)}
+        >
+          <Plus size={14} /> Issue Pass
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          onClick={() => void handleOpenReport()}
+          title="Export Sign-Off Report"
+        >
+          <FileText size={14} /> Export
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Open Spotlight Command Palette"
+        >
+          <Search size={14} /> <span className="mono" style={{ fontSize: '0.7rem' }}>⌘K</span>
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          onClick={toggleScheme}
+          aria-label={`Switch theme (current: ${scheme})`}
+          title={`Paper stock: ${scheme}`}
+        >
+          {scheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+        </button>
+      </nav>
 
       {/* Request New Scoped JIT Lease Modal */}
       <RequestLeaseDialog
@@ -526,7 +528,7 @@ export function App() {
           const d = await api.createLease(payload);
           setDashboard(d);
           setView('passes');
-          notify(`Submitted JIT lease request (${payload.ticket_id}) — awaiting peer approval`);
+          notify(`Issued JIT ticket (${payload.ticket_id}) — awaiting peer co-signer`);
         }}
       />
 
@@ -544,15 +546,15 @@ export function App() {
             alignItems: 'center',
             gap: 10,
             padding: '14px 18px',
-            borderBlockEnd: '1px solid var(--border)',
+            borderBlockEnd: '1.5px solid var(--border-strong)',
           }}
         >
-          <Search size={16} color="var(--faint)" />
+          <Search size={16} color="var(--muted)" />
           <input
             type="search"
             value={paletteQuery}
             onChange={(e) => setPaletteQuery(e.target.value)}
-            placeholder="Jump to access pass, scenario, rule, or export…"
+            placeholder="Jump to boarding pass, scenario, rule, or export…"
             aria-label="Spotlight search"
             style={{
               flex: 1,
@@ -579,7 +581,7 @@ export function App() {
                 textAlign: 'start',
                 background: 'transparent',
                 border: 'none',
-                borderRadius: 10,
+                borderRadius: 4,
                 padding: '9px 12px',
                 color: 'inherit',
                 font: 'inherit',
@@ -589,10 +591,8 @@ export function App() {
                 gap: 8,
               }}
             >
-              <span className="tag" style={{ fontSize: '0.68rem' }}>
-                {item.group}
-              </span>
-              <span style={{ fontSize: '0.84rem', fontWeight: 540 }}>{item.label}</span>
+              <span className="tag">{item.group}</span>
+              <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>{item.label}</span>
             </button>
           ))}
         </div>
@@ -609,7 +609,7 @@ export function App() {
         <div
           style={{
             padding: '14px 18px',
-            borderBlockEnd: '1px solid var(--border)',
+            borderBlockEnd: '1.5px solid var(--border-strong)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -618,11 +618,11 @@ export function App() {
           }}
         >
           <div>
-            <strong style={{ fontSize: '0.94rem' }}>
+            <strong style={{ fontSize: '0.95rem' }}>
               JIT Privilege &amp; Temporal SOC Sign-Off Report
             </strong>
             <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-              Export active/expired leases, temporal violations, and ZSP role posture
+              Export active/expired tickets, temporal breaches, and ZSP role posture
             </div>
           </div>
 
@@ -696,7 +696,7 @@ export function App() {
           {toast}
         </div>
       )}
-    </div>
+    </>
   );
 }
 

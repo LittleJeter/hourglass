@@ -3,13 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <title>Hourglass — JIT Cloud Access &amp; Temporal Drift Monitor</title>
     <script>
       try {
         const saved = localStorage.getItem('hourglass-color-scheme');
-        if (saved === 'light' || saved === 'dark') {
-          document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', saved);
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          if (saved === 'dark') meta.setAttribute('content', 'dark');
+          else if (saved === 'system') meta.setAttribute('content', 'light dark');
+          else meta.setAttribute('content', 'light');
         }
       } catch {}
     </script>

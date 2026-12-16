@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Code2, Copy, OctagonX, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Code2, Copy, OctagonX } from 'lucide-react';
 import { api } from '../api/client';
 import type { DashboardPayload, ViolationAlertItem } from '../types/hourglass';
 import { formatSecondsSpan, formatUtcClock } from '../utils/duration';
@@ -42,9 +42,9 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
       });
       onUpdated(dash);
       if (opts.execute_kill_switch) {
-        onNotify(`Minted AWSRevokeOlderSessions kill-switch on ${al.role_name} (alert left open for review)`);
+        onNotify(`Minted AWSRevokeOlderSessions on ${al.role_name} (alert left open for review)`);
       } else if (opts.status) {
-        onNotify(`Alert #${al.id} marked ${opts.status}`);
+        onNotify(`Breach #${al.id} marked ${opts.status}`);
       } else {
         onNotify('Saved analyst note');
       }
@@ -54,33 +54,21 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="stage-section-header">
         <div>
-          <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>
-            Out-of-Window &amp; Scope Violation Triage
-          </h2>
-          <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-            Containment logs onto each alert without auto-closing — human disposition required
-          </div>
+          <div className="eyebrow">OUT-OF-WINDOW &amp; SCOPE ESCAPE STREAM</div>
+          <h1 className="section-title">Temporal Breach Ledger</h1>
         </div>
 
         <div className="seg-group" role="group" aria-label="Filter violation alerts">
           {(
             [
               ['all', 'All'],
-              ['open', 'Open / Triage'],
+              ['open', 'Open'],
               ['post_expiry', 'Post-Expiry'],
-              ['shadow', 'Zero-Lease Shadow'],
-              ['scope', 'Scope & IP Escape'],
+              ['shadow', 'Zero-Lease'],
+              ['scope', 'Scope & IP'],
             ] as const
           ).map(([val, lbl]) => (
             <button
@@ -99,15 +87,15 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
       {filtered.length === 0 ? (
         <div className="hg-card" style={{ textAlign: 'center', padding: 36, color: 'var(--muted)' }}>
           <CheckCircle2 size={24} color="var(--emerald)" style={{ marginBottom: 8 }} />
-          <div style={{ fontWeight: 650, color: 'var(--text)' }}>
-            Zero Temporal or Scope Violations in This Filter
+          <div style={{ fontWeight: 700, color: 'var(--text)' }}>
+            Zero Temporal or Scope Breaches in This Filter
           </div>
           <div style={{ fontSize: '0.82rem', marginTop: 4 }}>
             All audited privileged API calls executed inside approved JIT lease windows and scopes.
           </div>
         </div>
       ) : (
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="ledger-sheet">
           {filtered.map((al) => {
             const sevTag =
               al.severity === 'critical'
@@ -119,19 +107,7 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
             const isExpanded = expandedEventId === al.id;
 
             return (
-              <div
-                key={al.id}
-                className="hg-card"
-                style={{
-                  borderInlineStart: `4px solid ${
-                    al.status === 'resolved'
-                      ? 'var(--emerald)'
-                      : al.severity === 'critical'
-                        ? 'var(--crimson)'
-                        : 'var(--amber)'
-                  }`,
-                }}
-              >
+              <div key={al.id} className="ledger-row">
                 <div
                   style={{
                     display: 'flex',
@@ -143,8 +119,8 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', marginBottom: 4 }}>
-                      <span className={`tag ${sevTag}`}>{al.severity.toUpperCase()}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                      <span className={`tag ${sevTag}`}>{al.severity}</span>
                       <span className="tag mono">{al.rule_id}</span>
                       <span className="tag mono">{al.mitre_technique}</span>
                       <span className="tag tag-crimson">{al.verdict.replaceAll('_', ' ')}</span>
@@ -155,22 +131,20 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                         </span>
                       )}
                       {al.event_detail?.context_assurance === 'unverified_context' && (
-                        <span className="tag tag-amber">Unverified MFA Telemetry</span>
+                        <span className="tag tag-amber">Unverified MFA</span>
                       )}
                     </div>
-                    <div style={{ fontWeight: 700, fontSize: '0.96rem' }}>{al.rule_name}</div>
+                    <div style={{ fontWeight: 750, fontSize: '0.96rem' }}>{al.rule_name}</div>
                     <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: 2 }}>
                       <strong style={{ color: 'var(--text)' }}>{al.principal}</strong> via{' '}
-                      <code className="mono">{al.role_name}</code> invoked{' '}
-                      <code className="mono" style={{ color: 'var(--crimson)', fontWeight: 650 }}>
+                      <code className="mono">{al.role_name}</code> →{' '}
+                      <code className="mono" style={{ color: 'var(--crimson)', fontWeight: 700 }}>
                         {al.action}
                       </code>{' '}
-                      on <code className="mono">{al.resource_arn}</code> ·{' '}
-                      {formatUtcClock(al.event_time)} UTC
+                      on <code className="mono">{al.resource_arn}</code> ({formatUtcClock(al.event_time)} UTC)
                     </div>
                   </div>
 
-                  {/* Analyst Disposition Segmented Control */}
                   <div className="seg-group" role="group" aria-label="Alert disposition">
                     {(['open', 'investigating', 'resolved'] as const).map((st) => (
                       <button
@@ -181,30 +155,16 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                         aria-pressed={al.status === st}
                         onClick={() => void handleTriage(al, { status: st })}
                       >
-                        {st[0].toUpperCase() + st.slice(1)}
+                        {st.toUpperCase()}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: '9px 12px',
-                    borderRadius: 10,
-                    background: 'var(--card-alt)',
-                    fontSize: '0.8rem',
-                    marginBottom: 10,
-                  }}
-                >
-                  <ShieldAlert
-                    size={13}
-                    color="var(--crimson)"
-                    style={{ verticalAlign: 'text-bottom', marginInlineEnd: 6 }}
-                  />
+                <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: 10 }}>
                   {al.summary}
                 </div>
 
-                {/* Kill-Switch Remediation Command Bar */}
                 <div
                   style={{
                     display: 'flex',
@@ -212,14 +172,14 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                     justifyContent: 'space-between',
                     gap: 10,
                     flexWrap: 'wrap',
-                    marginBottom: 10,
+                    marginBottom: 8,
                   }}
                 >
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-danger"
-                      style={{ padding: '5px 11px', fontSize: '0.76rem' }}
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
                       disabled={busyId === al.id}
                       onClick={() => void handleTriage(al, { execute_kill_switch: true })}
                     >
@@ -228,39 +188,38 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                     <button
                       type="button"
                       className="btn"
-                      style={{ padding: '5px 11px', fontSize: '0.76rem' }}
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
                       onClick={() => {
                         void navigator.clipboard.writeText(al.remediation_cli);
                         onNotify('Copied AWSRevokeOlderSessions CLI command');
                       }}
                     >
-                      <Copy size={13} /> Copy AWSRevokeOlderSessions CLI
+                      <Copy size={13} /> Copy Cutoff CLI
                     </button>
                     <button
                       type="button"
                       className="btn"
-                      style={{ padding: '5px 11px', fontSize: '0.76rem' }}
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
                       onClick={() => setExpandedEventId(isExpanded ? null : al.id)}
                     >
-                      <Code2 size={13} /> {isExpanded ? 'Hide CloudTrail JSON' : 'Raw CloudTrail'}
+                      <Code2 size={13} /> {isExpanded ? 'Hide Raw JSON' : 'CloudTrail JSON'}
                     </button>
                   </div>
 
                   {al.actions_taken.length > 0 && (
                     <span className="tag tag-emerald">
-                      {al.actions_taken.length} containment action(s) logged
+                      {al.actions_taken.length} KILL-SWITCH LOGGED
                     </span>
                   )}
                 </div>
 
-                {/* Analyst Notes Input */}
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <input
                     type="text"
                     className="input"
                     value={noteVal}
                     onChange={(e) => setNotesMap((m) => ({ ...m, [al.id]: e.target.value }))}
-                    placeholder="Add SOC triage note (e.g., confirmed spillover vs. unauthorized replay)…"
+                    placeholder="Record SOC disposition note…"
                     aria-label={`Triage note for alert ${al.id}`}
                     style={{ flex: 1, padding: '6px 10px', fontSize: '0.79rem' }}
                   />
