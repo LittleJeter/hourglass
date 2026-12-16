@@ -1,6 +1,8 @@
 import type {
+  AuditChainStatus,
   DashboardPayload,
   GovernanceReportPayload,
+  SignedWebhookPreview,
   TemporalRuleItem,
 } from '../types/hourglass';
 
@@ -126,4 +128,9 @@ export const api = {
     );
   },
   getReport: () => req<GovernanceReportPayload>('/export/report'),
+  verifyAuditChain: () => req<AuditChainStatus>('/audit/verify'),
+  getLeaseWebhook: (leaseId: string) =>
+    req<SignedWebhookPreview>(`/leases/${encodeURIComponent(leaseId)}/webhook`),
+  getAlertWebhook: (alertId: number) =>
+    req<SignedWebhookPreview>(`/alerts/${alertId}/webhook`),
 };

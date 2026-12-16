@@ -2,11 +2,39 @@ export type LeaseStatus = 'pending' | 'active' | 'expired' | 'revoked' | 'denied
 
 export type TemporalVerdict =
   | 'COVERED_BY_LEASE'
+  | 'BOUNDARY_CLOCK_SKEW'
   | 'POST_EXPIRY_DRIFT'
   | 'PRE_ACTIVATION_CALL'
   | 'SCOPE_VIOLATION'
   | 'CONTEXT_DRIFT'
   | 'UNAPPROVED_SHADOW_ADMIN';
+
+export interface AuditChainBlock {
+  seq: number;
+  lease_id: string;
+  action: string;
+  actor: string;
+  recorded_at: string;
+  scope_digest: string;
+  note: string;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface AuditChainStatus {
+  valid: boolean;
+  entry_count: number;
+  head_hash: string;
+  broken_at_seq: number | null;
+  failure_reason: string | null;
+  recent_blocks: AuditChainBlock[];
+}
+
+export interface SignedWebhookPreview {
+  headers: Record<string, string>;
+  signing_scheme: string;
+  body: Record<string, unknown>;
+}
 
 export interface LeaseAuditItem {
   action: string;
@@ -18,6 +46,7 @@ export interface LeaseAuditItem {
 export interface FlightRecorder {
   total_calls: number;
   covered_calls: number;
+  clock_skew_calls?: number;
   breach_calls: number;
   observed_ips: string[];
   used_action_patterns: string[];
@@ -91,6 +120,8 @@ export interface ReconciledActivity {
   context_assurance: 'verified' | 'unverified_context';
   matched_lease_id: string | null;
   delta_seconds: number;
+  ingested_at?: string;
+  delivery_lag_seconds?: number;
   raw_event: Record<string, unknown>;
 }
 
@@ -182,6 +213,7 @@ export interface DashboardPayload {
     shadow_admin_calls: number;
     scope_or_context_escapes: number;
     covered_calls: number;
+    clock_skew_calls?: number;
     zsp_enforced_roles: number;
     standing_bypass_roles: number;
     active_rules: number;
@@ -200,6 +232,7 @@ export interface DashboardPayload {
   activities: ReconciledActivity[];
   role_postures: RolePostureItem[];
   identities: IdentityProfileItem[];
+  audit_chain: AuditChainStatus;
   invariants: Array<{ name: string; detail: string }>;
   unmodeled_boundaries: Array<{ area: string; detail: string }>;
 }

@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { CheckCircle2, Code2, Copy, OctagonX } from 'lucide-react';
+import { CheckCircle2, Code2, Copy, OctagonX, Webhook } from 'lucide-react';
 import { api } from '../api/client';
-import type { DashboardPayload, ViolationAlertItem } from '../types/hourglass';
+import type {
+  DashboardPayload,
+  SignedWebhookPreview,
+  ViolationAlertItem,
+} from '../types/hourglass';
 import { formatSecondsSpan, formatUtcClock } from '../utils/duration';
 
 interface ViolationsPageProps {
@@ -13,8 +17,22 @@ interface ViolationsPageProps {
 export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPageProps) {
   const [filter, setFilter] = useState<string>('all');
   const [expandedEventId, setExpandedEventId] = useState<number | null>(null);
+  const [webhookMap, setWebhookMap] = useState<Record<number, SignedWebhookPreview | null>>({});
   const [notesMap, setNotesMap] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  const toggleAlertWebhook = async (alertId: number) => {
+    if (webhookMap[alertId]) {
+      setWebhookMap((m) => ({ ...m, [alertId]: null }));
+      return;
+    }
+    try {
+      const signed = await api.getAlertWebhook(alertId);
+      setWebhookMap((m) => ({ ...m, [alertId]: signed }));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to build signed SOAR webhook');
+    }
+  };
 
   const filtered = alerts.filter((a) => {
     if (filter === 'open') return a.status !== 'resolved';
@@ -204,6 +222,15 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                     >
                       <Code2 size={13} /> {isExpanded ? 'Hide Raw JSON' : 'CloudTrail JSON'}
                     </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                      onClick={() => void toggleAlertWebhook(al.id)}
+                    >
+                      <Webhook size={13} />{' '}
+                      {webhookMap[al.id] ? 'Hide SOAR Webhook' : 'Signed SOAR Webhook'}
+                    </button>
                   </div>
 
                   {al.actions_taken.length > 0 && (
@@ -237,6 +264,68 @@ export function ViolationsPage({ alerts, onUpdated, onNotify }: ViolationsPagePr
                   <pre className="code-block mono" style={{ marginTop: 10 }}>
                     {JSON.stringify(al.event_detail.raw_event, null, 2)}
                   </pre>
+                )}
+
+                {webhookMap[al.id] && (
+                  <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span className="eyebrow">
+                        SIGNED SOAR / PAGERDUTY WEBHOOK · {webhookMap[al.id]?.signing_scheme}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '3px 8px', fontSize: '0.7rem' }}
+                        onClick={() => {
+                          void navigator.clipboard.writeText(
+                            JSON.stringify(webhookMap[al.id], null, 2),
+                          );
+                          onNotify('Copied HMAC-SHA256 signed SOAR webhook payload');
+                        }}
+                      >
+                        <Copy size={11} /> Copy Signed Webhook
+                      </button>
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 4,
+                        background: 'var(--card-alt)',
+                        border: '1px solid var(--border-strong)',
+                        fontSize: '0.72rem',
+                        display: 'grid',
+                        gap: 3,
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      <div>
+                        <strong>X-Hourglass-Timestamp:</strong>{' '}
+                        {webhookMap[al.id]?.headers['X-Hourglass-Timestamp']}
+                      </div>
+                      <div>
+                        <strong>X-Hourglass-Replay-Window:</strong>{' '}
+                        {webhookMap[al.id]?.headers['X-Hourglass-Replay-Window']}
+                      </div>
+                      <div>
+                        <strong>X-Hourglass-Signature-256:</strong>{' '}
+                        <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
+                          {webhookMap[al.id]?.headers['X-Hourglass-Signature-256']}
+                        </span>
+                      </div>
+                    </div>
+                    <pre className="code-block mono" style={{ maxHeight: 195 }}>
+                      {JSON.stringify(webhookMap[al.id]?.body, null, 2)}
+                    </pre>
+                  </div>
                 )}
               </div>
             );

@@ -182,12 +182,16 @@ def normalize_cloudtrail_record(rec: dict[str, Any]) -> dict[str, Any]:
             mfa_bool = False
 
     session_issued_at = parse_iso_utc(attrs.get("creationDate"))
+    delivered_at = parse_iso_utc(rec.get("eventDeliveryTime")) or datetime.now(UTC)
+    delivery_lag_seconds = max(0, int((delivered_at - event_time).total_seconds()))
     source_ip = rec.get("sourceIPAddress")
     read_only = bool(rec.get("readOnly", False))
 
     return {
         "event_id": event_id,
         "event_time": event_time,
+        "ingested_at": delivered_at,
+        "delivery_lag_seconds": delivery_lag_seconds,
         "principal": principal,
         "role_name": role_name,
         "role_arn": role_arn,

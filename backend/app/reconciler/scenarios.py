@@ -34,6 +34,7 @@ def _ct_event(
     source_ip: str = "198.51.100.24",
     mfa: bool | None = True,
     token_issued_at: datetime | None = None,
+    delivered_at: datetime | None = None,
     read_only: bool = False,
 ) -> dict[str, Any]:
     attrs: dict[str, Any] = {}
@@ -70,6 +71,8 @@ def _ct_event(
     }
     if resource_arn:
         rec["resources"] = [{"ARN": resource_arn, "accountId": ACCT}]
+    if delivered_at is not None:
+        rec["eventDeliveryTime"] = _iso(delivered_at)
     return rec
 
 
@@ -258,7 +261,20 @@ def build_incident_drift_mix(anchor: datetime) -> dict[str, Any]:
                 request_parameters={"dBInstanceIdentifier": "orders-primary"},
                 token_issued_at=t - timedelta(minutes=42),
             ),
-            # POST-EXPIRY lingering STS token calls on HG-204 (+14m and +18m after expiry!)
+            # Sub-minute (+22s) in-scope final RDS status poll delivered 7m late via CloudTrail batch lag -> BOUNDARY_CLOCK_SKEW (non-paging!)
+            _ct_event(
+                event_id="evt-maya-skew-01",
+                at=t - timedelta(minutes=28) + timedelta(seconds=22),
+                principal="sre.maya@acme.io",
+                role_name="ProdDatabaseBreakGlass",
+                event_source="rds.amazonaws.com",
+                event_name="DescribeDBInstances",
+                request_parameters={"dBInstanceIdentifier": "orders-primary"},
+                token_issued_at=t - timedelta(minutes=42),
+                delivered_at=t - timedelta(minutes=21),
+                read_only=True,
+            ),
+            # POST-EXPIRY lingering STS token calls on HG-204 (+14m after expiry!)
             _ct_event(
                 event_id="evt-maya-postexp-02",
                 at=t - timedelta(minutes=14),

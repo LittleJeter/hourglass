@@ -1,6 +1,11 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+
+from app.database import AuditLedgerEntry, get_db
+from app.leases.webhooks import verify_webhook_signature
+from app.main import app
 
 
 def test_incident_drift_mix_verdicts_and_kpis(client: TestClient):
@@ -179,8 +184,9 @@ def test_flight_recorder_break_glass_retro_audit_zsp_conversion_and_extensions(c
     # 1. Flight Recorder & Scope Right-Sizing on HG-204 (sre.maya@acme.io)
     hg_204 = next(ls for ls in dash["leases"] if ls["lease_id"] == "HG-204")
     fr = hg_204["flight_recorder"]
-    assert fr["total_calls"] == 2
+    assert fr["total_calls"] == 3
     assert fr["covered_calls"] == 1
+    assert fr["clock_skew_calls"] == 1
     assert fr["breach_calls"] == 1
     assert "rds:ModifyDBInstance" in fr["used_action_patterns"]
     assert "rds:RebootDBInstance" in fr["unused_action_patterns"]
@@ -276,3 +282,63 @@ def test_flight_recorder_break_glass_retro_audit_zsp_conversion_and_extensions(c
     assert identities["dev.jordan@acme.io"]["trust_posture"] == "shadow_bypass"
     assert identities["sre.maya@acme.io"]["trust_posture"] == "drift_history"
     assert identities["sre.priya@acme.io"]["trust_posture"] == "clean_track_record"
+
+
+def test_sha256_audit_chain_tamper_detection_clock_skew_and_hmac_webhooks(client: TestClient):
+    dash = client.get("/api/v1/dashboard").json()
+
+    # 1. Clock-skew boundary event (+22s, 7m CloudTrail delivery lag) is non-paging BOUNDARY_CLOCK_SKEW
+    skew_ev = next(a for a in dash["activities"] if a["event_id"] == "evt-maya-skew-01")
+    assert skew_ev["verdict"] == "BOUNDARY_CLOCK_SKEW"
+    assert skew_ev["delta_seconds"] == 22
+    assert skew_ev["delivery_lag_seconds"] == 398  # 7m - 22s = 398s delivery lag
+    assert not any(al["event_id"] == "evt-maya-skew-01" for al in dash["alerts"])
+
+    # 2. HMAC-SHA256 signed ChatOps & SOAR webhooks + replay window rejection
+    lease_wh = client.get("/api/v1/leases/HG-209/webhook").json()
+    ts = int(lease_wh["headers"]["X-Hourglass-Timestamp"])
+    sig = lease_wh["headers"]["X-Hourglass-Signature-256"]
+    canonical_body = json.dumps(lease_wh["body"], separators=(",", ":"), sort_keys=False)
+
+    ok, _ = verify_webhook_signature(raw_body=canonical_body, timestamp=ts, signature=sig, now_epoch=ts + 15)
+    assert ok is True
+
+    # Tampered body fails HMAC verification
+    tampered_ok, _ = verify_webhook_signature(
+        raw_body=canonical_body.replace("HG-209", "HG-999"), timestamp=ts, signature=sig, now_epoch=ts + 15
+    )
+    assert tampered_ok is False
+
+    # Replayed request > 300s old fails timestamp window check
+    replay_ok, replay_reason = verify_webhook_signature(
+        raw_body=canonical_body, timestamp=ts, signature=sig, now_epoch=ts + 600
+    )
+    assert replay_ok is False
+    assert "replay window" in replay_reason
+
+    alert_id = dash["alerts"][0]["id"]
+    alert_wh = client.get(f"/api/v1/alerts/{alert_id}/webhook")
+    assert alert_wh.status_code == 200
+    assert alert_wh.json()["headers"]["X-Hourglass-Signature-256"].startswith("v0=")
+
+    # 3. SHA-256 Hash-Chained Audit Ledger verifies intact, and pinpoints out-of-band DB tampering!
+    chain_ok = client.get("/api/v1/audit/verify").json()
+    assert chain_ok["valid"] is True
+    assert chain_ok["entry_count"] >= 7
+
+    # Simulate rogue DB admin mutating block #2 directly in SQLite
+    override_fn = app.dependency_overrides[get_db]
+    db_gen = override_fn()
+    db = next(db_gen)
+    try:
+        block2 = db.get(AuditLedgerEntry, 2)
+        assert block2 is not None
+        block2.actor = "forged.approver@acme.io"
+        db.commit()
+    finally:
+        db_gen.close()
+
+    chain_tampered = client.get("/api/v1/audit/verify").json()
+    assert chain_tampered["valid"] is False
+    assert chain_tampered["broken_at_seq"] == 2
+    assert "SHA-256 digest mismatch" in chain_tampered["failure_reason"]

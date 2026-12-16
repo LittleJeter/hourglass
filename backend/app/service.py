@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.database import (
     AccessLease,
+    AuditLedgerEntry,
     CloudTrailActivity,
     RolePosture,
     RuleToggle,
@@ -20,13 +21,19 @@ from app.database import (
     ViolationAlert,
 )
 from app.detections.engine import TemporalRule, evaluate_rules_for_event, load_rules, to_sigma
+from app.leases.audit_chain import append_audit_block, verify_audit_chain
 from app.leases.broker import revoke_lease, serialize_lease
 from app.leases.policies import (
     build_kill_switch_cli,
     build_revoke_older_sessions_policy,
     build_zsp_trust_conversion,
 )
-from app.reconciler.cloudtrail import normalize_cloudtrail_record, parse_raw_cloudtrail_payload
+from app.leases.webhooks import build_chatops_lease_webhook, build_soar_alert_webhook
+from app.reconciler.cloudtrail import (
+    normalize_cloudtrail_record,
+    parse_iso_utc,
+    parse_raw_cloudtrail_payload,
+)
 from app.reconciler.evaluator import reconcile_event
 from app.reconciler.scenarios import SCENARIOS, default_role_postures
 
@@ -116,6 +123,12 @@ def _activity_to_dict(row: CloudTrailActivity) -> dict[str, Any]:
         "context_assurance": row.context_assurance,
         "matched_lease_id": row.matched_lease_id,
         "delta_seconds": row.delta_seconds,
+        "ingested_at": (
+            row.ingested_at.replace(tzinfo=UTC)
+            if row.ingested_at and row.ingested_at.tzinfo is None
+            else (row.ingested_at.astimezone(UTC) if row.ingested_at else et)
+        ).isoformat(),
+        "delivery_lag_seconds": row.delivery_lag_seconds or 0,
         "raw_event": row.raw_event,
     }
 
@@ -155,6 +168,8 @@ def ingest_normalized_events(db: Session, normalized_events: list[dict[str, Any]
             context_assurance=verdict_meta["context_assurance"],
             matched_lease_id=verdict_meta["matched_lease_id"],
             delta_seconds=verdict_meta["delta_seconds"],
+            ingested_at=ev.get("ingested_at") or datetime.now(UTC),
+            delivery_lag_seconds=int(ev.get("delivery_lag_seconds") or 0),
             raw_event=ev["raw_event"],
         )
         db.add(row)
@@ -278,6 +293,7 @@ def load_scenario(db: Session, slug: str, *, reset_rules: bool = False) -> None:
     anchor = datetime.now(UTC)
     db.execute(delete(ViolationAlert))
     db.execute(delete(CloudTrailActivity))
+    db.execute(delete(AuditLedgerEntry))
     db.execute(delete(AccessLease))
     db.execute(delete(RolePosture))
 
@@ -292,13 +308,34 @@ def load_scenario(db: Session, slug: str, *, reset_rules: bool = False) -> None:
             existing_toggles[rule.id].enabled = rule.enabled_by_default
 
     built = SCENARIOS[slug]["builder"](anchor)
+    seeded_lease_objs: list[AccessLease] = []
     for ldata in built["leases"]:
         rev_pol = None
         if ldata.get("revoked_at"):
             rev_pol = build_revoke_older_sessions_policy(
                 lease_id=ldata["lease_id"], cutoff_time=ldata["revoked_at"]
             )
-        db.add(AccessLease(**ldata, revoke_policy_json=rev_pol))
+        ls_obj = AccessLease(**ldata, revoke_policy_json=rev_pol)
+        db.add(ls_obj)
+        seeded_lease_objs.append(ls_obj)
+    db.flush()
+
+    # Build chronological SHA-256 hash-chained audit ledger from seeded lifecycle events
+    audit_events_to_hash: list[tuple[datetime, AccessLease, dict[str, Any]]] = []
+    for ls_obj in seeded_lease_objs:
+        for item in ls_obj.audit_trail or []:
+            parsed_dt = parse_iso_utc(item.get("at")) or anchor
+            audit_events_to_hash.append((parsed_dt, ls_obj, item))
+    audit_events_to_hash.sort(key=lambda x: x[0])
+    for dt_val, ls_obj, item in audit_events_to_hash:
+        append_audit_block(
+            db,
+            lease=ls_obj,
+            action=str(item.get("action", "event")),
+            actor=str(item.get("actor", "system")),
+            note=str(item.get("note", "")),
+            at=dt_val,
+        )
 
     state_row = db.get(ScenarioState, 1)
     if state_row is None:
@@ -327,14 +364,17 @@ def _compute_flight_recorder(
         key=lambda x: x["event_time"],
     )
     covered = [a for a in linked if a["verdict"] == "COVERED_BY_LEASE"]
-    breaches = [a for a in linked if a["verdict"] != "COVERED_BY_LEASE"]
+    skew = [a for a in linked if a["verdict"] == "BOUNDARY_CLOCK_SKEW"]
+    breaches = [
+        a for a in linked if a["verdict"] not in ("COVERED_BY_LEASE", "BOUNDARY_CLOCK_SKEW")
+    ]
     observed_ips = sorted({a["source_ip"] for a in linked if a.get("source_ip")})
 
     allowed_patterns: list[str] = lease_dict.get("allowed_actions") or []
     used_patterns: list[str] = []
     unused_patterns: list[str] = []
     for pat in allowed_patterns:
-        if any(fnmatchcase(c["action"].lower(), pat.lower()) for c in covered):
+        if any(fnmatchcase(c["action"].lower(), pat.lower()) for c in [*covered, *skew]):
             used_patterns.append(pat)
         else:
             unused_patterns.append(pat)
@@ -363,6 +403,7 @@ def _compute_flight_recorder(
     return {
         "total_calls": len(linked),
         "covered_calls": len(covered),
+        "clock_skew_calls": len(skew),
         "breach_calls": len(breaches),
         "observed_ips": observed_ips,
         "used_action_patterns": used_patterns,
@@ -468,6 +509,21 @@ def convert_role_to_zsp(db: Session, role_name: str) -> dict[str, Any]:
     )
     db.commit()
     return build_dashboard(db)
+
+
+def get_lease_webhook_preview(db: Session, lease_id: str) -> dict[str, Any]:
+    ls = db.get(AccessLease, lease_id)
+    if not ls:
+        raise KeyError(f"Lease '{lease_id}' not found")
+    return build_chatops_lease_webhook(serialize_lease(ls))
+
+
+def get_alert_webhook_preview(db: Session, alert_id: int) -> dict[str, Any]:
+    dash = build_dashboard(db)
+    found = next((a for a in dash["alerts"] if a["id"] == alert_id), None)
+    if not found:
+        raise KeyError(f"Alert '{alert_id}' not found")
+    return build_soar_alert_webhook(found)
 
 
 def build_dashboard(db: Session) -> dict[str, Any]:
@@ -591,7 +647,9 @@ def build_dashboard(db: Session) -> dict[str, Any]:
         t_events = [
             act for act in activities if act["principal"] == principal and act["role_name"] == rname
         ]
-        has_breach = any(e["verdict"] != "COVERED_BY_LEASE" for e in t_events)
+        has_breach = any(
+            e["verdict"] not in ("COVERED_BY_LEASE", "BOUNDARY_CLOCK_SKEW") for e in t_events
+        )
         tracks.append(
             {
                 "track_id": f"{principal}::{rname}",
@@ -636,6 +694,9 @@ def build_dashboard(db: Session) -> dict[str, Any]:
                 1 for a in activities if a["verdict"] in ("SCOPE_VIOLATION", "CONTEXT_DRIFT")
             ),
             "covered_calls": sum(1 for a in activities if a["verdict"] == "COVERED_BY_LEASE"),
+            "clock_skew_calls": sum(
+                1 for a in activities if a["verdict"] == "BOUNDARY_CLOCK_SKEW"
+            ),
             "zsp_enforced_roles": sum(1 for r in postures if r["access_model"] == "jit_enforced"),
             "standing_bypass_roles": sum(
                 1 for r in postures if r["access_model"] == "standing_bypass_risk"
@@ -663,6 +724,7 @@ def build_dashboard(db: Session) -> dict[str, Any]:
         "activities": activities,
         "role_postures": postures,
         "identities": identity_profiles,
+        "audit_chain": verify_audit_chain(db),
         "invariants": SYSTEM_INVARIANTS,
         "unmodeled_boundaries": UNMODELED_BOUNDARIES,
     }

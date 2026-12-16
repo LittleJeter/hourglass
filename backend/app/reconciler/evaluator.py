@@ -2,7 +2,8 @@
 
 Grades every privileged CloudTrail event against all JIT leases for `(principal, role)`:
   - COVERED_BY_LEASE       : Inside `[starts_at, cutoff]`, action & ARN in scope, CIDR & MFA satisfied.
-  - POST_EXPIRY_DRIFT      : Executed `+delta_seconds` after lease expiration or emergency revocation.
+  - BOUNDARY_CLOCK_SKEW    : `< 60s` past natural lease expiration with in-scope action/ARN/context (non-paging).
+  - POST_EXPIRY_DRIFT      : Executed `>= 60s` after lease expiration, after early revocation, or out-of-scope post-cutoff.
   - PRE_ACTIVATION_CALL    : Executed `-delta_seconds` prior to a scheduled lease start window.
   - SCOPE_VIOLATION        : Inside active lease window, but action or target ARN escapes lease scope.
   - CONTEXT_DRIFT          : Inside active window & scope, but source IP escapes CIDR or MFA is false.
@@ -17,6 +18,8 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from app.database import AccessLease
+
+CLOCK_SKEW_GRACE_SECONDS = 60
 
 
 def _utc(dt: datetime | None) -> datetime | None:
@@ -193,6 +196,32 @@ def reconcile_event(ev: dict[str, Any], leases: list[AccessLease]) -> dict[str, 
     if post_cutoff:
         post_cutoff.sort(key=lambda x: x[0])
         delta_sec, ls, was_rev = post_cutoff[0]
+
+        # Distributed Clock-Skew & Boundary Grace Check (< 60s after natural expiration AND in-scope):
+        # Note: Early emergency revocation NEVER grants clock-skew grace.
+        act_ok = _matches_action(ls.allowed_actions or [], ev["action"])
+        res_ok = _matches_resource(ls.allowed_resources or ["*"], ev["resource_arn"])
+        _, cidr_ok = _ip_in_cidrs(ev.get("source_ip"), ls.allowed_cidrs or [])
+        mfa_ok = not (ls.require_mfa and ev.get("mfa_authenticated") is False)
+        if (
+            not was_rev
+            and 0 < delta_sec < CLOCK_SKEW_GRACE_SECONDS
+            and act_ok
+            and res_ok
+            and cidr_ok
+            and mfa_ok
+        ):
+            return {
+                "verdict": "BOUNDARY_CLOCK_SKEW",
+                "verdict_reason": (
+                    f"Executed +{delta_sec}s past lease {ls.lease_id} cutoff (within "
+                    f"{CLOCK_SKEW_GRACE_SECONDS}s distributed clock-skew grace window; action & ARN in scope — non-paging)."
+                ),
+                "context_assurance": context_assurance,
+                "matched_lease_id": ls.lease_id,
+                "delta_seconds": delta_sec,
+            }
+
         mins = max(1, round(delta_sec / 60))
         token_issued = _utc(ev.get("session_issued_at"))
         rv = _utc(ls.revoked_at)

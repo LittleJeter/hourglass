@@ -125,10 +125,11 @@ export function ChronometerDial({ swimlane, leases, activities }: ChronometerDia
           );
         })}
 
-        {/* CloudTrail Breach Diamonds & Covered Dots on Outer Track */}
+        {/* CloudTrail Breach Diamonds, Clock-Skew Amber Dots, & Covered Dots on Outer Track */}
         {activities.map((ev) => {
           const ang = toAngle(ev.event_time);
-          const isBreach = ev.verdict !== 'COVERED_BY_LEASE';
+          const isSkew = ev.verdict === 'BOUNDARY_CLOCK_SKEW';
+          const isBreach = ev.verdict !== 'COVERED_BY_LEASE' && !isSkew;
           const pt = polarToCartesian(cx, cy, isBreach ? outerR - 3 : 90, ang);
           return isBreach ? (
             <rect
@@ -147,8 +148,8 @@ export function ChronometerDial({ swimlane, leases, activities }: ChronometerDia
               key={ev.event_id}
               cx={pt.x}
               cy={pt.y}
-              r={3.2}
-              fill="var(--emerald)"
+              r={isSkew ? 3.5 : 3.2}
+              fill={isSkew ? 'var(--amber)' : 'var(--emerald)'}
               stroke="var(--card)"
               strokeWidth="1"
             />

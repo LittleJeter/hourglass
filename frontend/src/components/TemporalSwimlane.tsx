@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Clock, ShieldAlert } from 'lucide-react';
 import type { DashboardPayload, ReconciledActivity } from '../types/hourglass';
 import { formatSecondsSpan, formatUtcClock } from '../utils/duration';
 
@@ -10,6 +10,7 @@ interface TemporalSwimlaneProps {
 
 const VERDICT_LABEL: Record<string, { label: string; tagClass: string }> = {
   COVERED_BY_LEASE: { label: 'Covered', tagClass: 'tag-emerald' },
+  BOUNDARY_CLOCK_SKEW: { label: 'Clock-Skew Grace (<60s)', tagClass: 'tag-amber' },
   POST_EXPIRY_DRIFT: { label: 'Post-Expiry Drift', tagClass: 'tag-crimson' },
   PRE_ACTIVATION_CALL: { label: 'Pre-Window Call', tagClass: 'tag-amber' },
   SCOPE_VIOLATION: { label: 'Scope Escape', tagClass: 'tag-crimson' },
@@ -72,6 +73,10 @@ export function TemporalSwimlane({ swimlane, onSelectLease }: TemporalSwimlanePr
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--emerald)' }} />
             In-Contract
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--amber)' }} />
+            Clock-Skew (&lt;60s)
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 8, height: 8, background: 'var(--crimson)', transform: 'rotate(45deg)' }} />
@@ -137,7 +142,12 @@ export function TemporalSwimlane({ swimlane, onSelectLease }: TemporalSwimlanePr
 
             {track.events.map((ev) => {
               const x = pct(ev.event_time);
-              const covered = ev.verdict === 'COVERED_BY_LEASE';
+              const pinCls =
+                ev.verdict === 'COVERED_BY_LEASE'
+                  ? 'pin-covered'
+                  : ev.verdict === 'BOUNDARY_CLOCK_SKEW'
+                    ? 'pin-skew'
+                    : 'pin-breach';
               const isSelected = selectedEvent?.event_id === ev.event_id;
               return (
                 <button
@@ -145,7 +155,7 @@ export function TemporalSwimlane({ swimlane, onSelectLease }: TemporalSwimlanePr
                   type="button"
                   aria-label={`${ev.action} by ${ev.principal} (${ev.verdict})`}
                   title={`${formatUtcClock(ev.event_time)} UTC · ${ev.action}`}
-                  className={`tape-pin ${covered ? 'pin-covered' : 'pin-breach'} ${isSelected ? 'pin-selected' : ''}`}
+                  className={`tape-pin ${pinCls} ${isSelected ? 'pin-selected' : ''}`}
                   style={{ insetInlineStart: `${x}%` }}
                   onClick={() => setSelectedEvent(ev)}
                 />
@@ -172,6 +182,8 @@ export function TemporalSwimlane({ swimlane, onSelectLease }: TemporalSwimlanePr
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
             {selectedEvent.verdict === 'COVERED_BY_LEASE' ? (
               <CheckCircle2 size={14} color="var(--emerald)" />
+            ) : selectedEvent.verdict === 'BOUNDARY_CLOCK_SKEW' ? (
+              <Clock size={14} color="var(--amber)" />
             ) : (
               <ShieldAlert size={14} color="var(--crimson)" />
             )}
@@ -185,9 +197,19 @@ export function TemporalSwimlane({ swimlane, onSelectLease }: TemporalSwimlanePr
               {selectedEvent.resource_arn}
             </code>
             {selectedEvent.delta_seconds !== 0 && (
-              <span className="tag tag-crimson tabular">
+              <span
+                className={`tag ${selectedEvent.verdict === 'BOUNDARY_CLOCK_SKEW' ? 'tag-amber' : 'tag-crimson'} tabular`}
+              >
                 {selectedEvent.delta_seconds > 0 ? '+' : '-'}
                 {formatSecondsSpan(selectedEvent.delta_seconds)}
+              </span>
+            )}
+            {(selectedEvent.delivery_lag_seconds ?? 0) >= 60 && (
+              <span
+                className="tag tag-indigo tabular"
+                title={`CloudTrail ingested_at lagged eventTime by ${selectedEvent.delivery_lag_seconds}s`}
+              >
+                +{formatSecondsSpan(selectedEvent.delivery_lag_seconds ?? 0)} CloudTrail lag
               </span>
             )}
             {selectedEvent.context_assurance === 'unverified_context' && (

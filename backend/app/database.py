@@ -77,6 +77,8 @@ class CloudTrailActivity(Base):
     context_assurance: Mapped[str] = mapped_column(String(32), default="verified")
     matched_lease_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     delta_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    delivery_lag_seconds: Mapped[int] = mapped_column(Integer, default=0)
     raw_event: Mapped[dict] = mapped_column(JSON)
 
 
@@ -127,6 +129,20 @@ class RuleToggle(Base):
     rule_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AuditLedgerEntry(Base):
+    __tablename__ = "audit_ledger_entries"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lease_id: Mapped[str] = mapped_column(String(32), index=True)
+    action: Mapped[str] = mapped_column(String(48))
+    actor: Mapped[str] = mapped_column(String(128))
+    recorded_at: Mapped[str] = mapped_column(String(40))
+    scope_digest: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str] = mapped_column(Text)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    entry_hash: Mapped[str] = mapped_column(String(64), index=True)
 
 
 connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}

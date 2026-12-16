@@ -375,6 +375,11 @@ code {
   background: var(--emerald);
 }
 
+.tape-pin.pin-skew {
+  border-radius: 50%;
+  background: var(--amber);
+}
+
 .tape-pin.pin-breach {
   background: var(--crimson);
   transform: translate(-50%, -50%) rotate(45deg);

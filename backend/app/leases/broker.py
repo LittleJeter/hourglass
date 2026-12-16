@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.database import AccessLease
+from app.leases.audit_chain import append_audit_block
 from app.leases.policies import (
     build_assume_role_cli,
     build_kill_switch_cli,
@@ -220,6 +221,16 @@ def create_lease_request(
             ],
         )
     db.add(lease)
+    db.flush()
+    first_item = lease.audit_trail[0]
+    append_audit_block(
+        db,
+        lease=lease,
+        action=first_item["action"],
+        actor=first_item["actor"],
+        note=first_item["note"],
+        at=now,
+    )
     db.commit()
     db.refresh(lease)
     return lease
@@ -264,6 +275,14 @@ def approve_lease(
         }
     )
     lease.audit_trail = trail
+    append_audit_block(
+        db,
+        lease=lease,
+        action="approved",
+        actor=clean_approver,
+        note=f"Dual-control approved until {lease.expires_at.strftime('%H:%M UTC')}",
+        at=ref,
+    )
     db.commit()
     db.refresh(lease)
     return lease
@@ -295,6 +314,14 @@ def deny_lease(
         }
     )
     lease.audit_trail = trail
+    append_audit_block(
+        db,
+        lease=lease,
+        action="denied",
+        actor=reviewer.strip() or "sec.reviewer@acme.io",
+        note=reason.strip(),
+        at=now,
+    )
     db.commit()
     db.refresh(lease)
     return lease
@@ -337,6 +364,14 @@ def revoke_lease(
         }
     )
     lease.audit_trail = trail
+    append_audit_block(
+        db,
+        lease=lease,
+        action="revoked_early",
+        actor=lease.revoked_by,
+        note=f"{reason.strip()} · AWSRevokeOlderSessions cutoff {ref.strftime('%H:%M:%S UTC')}",
+        at=ref,
+    )
     db.commit()
     db.refresh(lease)
     return lease
@@ -386,6 +421,14 @@ def extend_lease(
         }
     )
     lease.audit_trail = trail
+    append_audit_block(
+        db,
+        lease=lease,
+        action="extended",
+        actor=clean_approver,
+        note=f"+{extend_minutes}m co-signed extension ({reason.strip()}) -> new cutoff {lease.expires_at.strftime('%H:%M UTC')}",
+        at=ref,
+    )
     db.commit()
     db.refresh(lease)
     return lease
@@ -429,6 +472,14 @@ def complete_retro_audit(
         }
     )
     lease.audit_trail = trail
+    append_audit_block(
+        db,
+        lease=lease,
+        action="retro_audited",
+        actor=clean_reviewer,
+        note=notes.strip() or "Retro-audit signed off",
+        at=now,
+    )
     db.commit()
     db.refresh(lease)
     return lease

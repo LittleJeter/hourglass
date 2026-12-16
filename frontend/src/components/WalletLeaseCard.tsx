@@ -8,9 +8,11 @@ import {
   Flame,
   OctagonX,
   ShieldCheck,
+  Webhook,
   XCircle,
 } from 'lucide-react';
-import type { LeasePass } from '../types/hourglass';
+import { api } from '../api/client';
+import type { LeasePass, SignedWebhookPreview } from '../types/hourglass';
 import { formatSecondsSpan, formatUtcClock } from '../utils/duration';
 
 interface WalletLeaseCardProps {
@@ -49,7 +51,23 @@ export function WalletLeaseCard({
   );
   const [showPolicy, setShowPolicy] = useState(false);
   const [showRecorder, setShowRecorder] = useState(false);
+  const [showWebhook, setShowWebhook] = useState(false);
+  const [webhookData, setWebhookData] = useState<SignedWebhookPreview | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const toggleWebhook = async () => {
+    if (showWebhook) {
+      setShowWebhook(false);
+      return;
+    }
+    try {
+      const preview = await api.getLeaseWebhook(lease.lease_id);
+      setWebhookData(preview);
+      setShowWebhook(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to build signed Slack webhook');
+    }
+  };
 
   const statusStamp =
     lease.status === 'active'
@@ -360,7 +378,11 @@ export function WalletLeaseCard({
                     </div>
                     <span
                       className={`tag ${
-                        c.verdict === 'COVERED_BY_LEASE' ? 'tag-emerald' : 'tag-crimson'
+                        c.verdict === 'COVERED_BY_LEASE'
+                          ? 'tag-emerald'
+                          : c.verdict === 'BOUNDARY_CLOCK_SKEW'
+                            ? 'tag-amber'
+                            : 'tag-crimson'
                       }`}
                     >
                       {c.verdict.replaceAll('_', ' ')}
@@ -400,6 +422,59 @@ export function WalletLeaseCard({
             </pre>
           </div>
         )}
+
+        {/* Expandable Replay-Protected HMAC-SHA256 Signed Slack ChatOps Webhook */}
+        {showWebhook && webhookData && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className="eyebrow">
+                SIGNED SLACK CHATOPS WEBHOOK · {webhookData.signing_scheme}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 8px', fontSize: '0.7rem' }}
+                onClick={() => {
+                  void navigator.clipboard.writeText(JSON.stringify(webhookData, null, 2));
+                  onNotify('Copied HMAC-SHA256 signed Slack webhook envelope');
+                }}
+              >
+                <Copy size={11} /> Copy Signed Payload
+              </button>
+            </div>
+            <div
+              className="mono"
+              style={{
+                padding: '7px 10px',
+                borderRadius: 4,
+                background: 'var(--card-alt)',
+                border: '1px solid var(--border-strong)',
+                fontSize: '0.71rem',
+                display: 'grid',
+                gap: 3,
+                overflowWrap: 'anywhere',
+              }}
+            >
+              <div>
+                <strong>X-Hourglass-Timestamp:</strong>{' '}
+                {webhookData.headers['X-Hourglass-Timestamp']}
+              </div>
+              <div>
+                <strong>X-Hourglass-Replay-Window:</strong>{' '}
+                {webhookData.headers['X-Hourglass-Replay-Window']}
+              </div>
+              <div>
+                <strong>X-Hourglass-Signature-256:</strong>{' '}
+                <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
+                  {webhookData.headers['X-Hourglass-Signature-256']}
+                </span>
+              </div>
+            </div>
+            <pre className="code-block mono" style={{ maxHeight: 175 }}>
+              {JSON.stringify(webhookData.body, null, 2)}
+            </pre>
+          </div>
+        )}
       </div>
 
       {/* Right Perforated Tear-Off Stub */}
@@ -432,40 +507,50 @@ export function WalletLeaseCard({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {lease.status === 'pending' ? (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-emerald"
-                style={{ flex: 1, padding: '6px 8px', fontSize: '0.75rem' }}
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onApprove(lease.lease_id, approver);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <CheckCircle2 size={13} /> Approve
-              </button>
+            <>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-emerald"
+                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.75rem' }}
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await onApprove(lease.lease_id, approver);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <CheckCircle2 size={13} /> Approve
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 8px', fontSize: '0.75rem' }}
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await onDeny(lease.lease_id);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <XCircle size={13} /> Deny
+                </button>
+              </div>
               <button
                 type="button"
                 className="btn"
-                style={{ padding: '6px 8px', fontSize: '0.75rem' }}
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onDeny(lease.lease_id);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                style={{ width: '100%', padding: '5px 8px', fontSize: '0.73rem' }}
+                onClick={() => void toggleWebhook()}
               >
-                <XCircle size={13} /> Deny
+                <Webhook size={13} /> Slack Webhook
               </button>
-            </div>
+            </>
           ) : (
             <>
               {fr && (
@@ -490,6 +575,15 @@ export function WalletLeaseCard({
                   {lease.revoke_policy_json ? 'Revoke Policy' : 'Session Policy'}
                 </button>
               )}
+
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '100%', padding: '5px 8px', fontSize: '0.73rem' }}
+                onClick={() => void toggleWebhook()}
+              >
+                <Webhook size={13} /> Slack Webhook
+              </button>
 
               {lease.status === 'active' && (
                 <button

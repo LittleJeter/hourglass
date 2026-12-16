@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   FileText,
+  Link2,
   Moon,
   Plus,
   RotateCcw,
@@ -25,10 +26,12 @@ import { PostureRulesPage } from './pages/PostureRulesPage';
 import { ReplayPage } from './pages/ReplayPage';
 import { ViolationsPage } from './pages/ViolationsPage';
 import type {
+  AuditChainStatus,
   DashboardPayload,
   GovernanceReportPayload,
   TemporalRuleItem,
 } from './types/hourglass';
+import { formatUtcClock } from './utils/duration';
 
 type ViewTab = 'passes' | 'violations' | 'identities' | 'posture' | 'replay';
 type Scheme = 'light' | 'dark';
@@ -65,6 +68,10 @@ export function App() {
   const [reportFmt, setReportFmt] = useState<'markdown' | 'json'>('markdown');
   const [reportData, setReportData] = useState<GovernanceReportPayload | null>(null);
   const reportRef = useRef<HTMLDialogElement>(null);
+
+  const [chainOpen, setChainOpen] = useState(false);
+  const [chainData, setChainData] = useState<AuditChainStatus | null>(null);
+  const chainRef = useRef<HTMLDialogElement>(null);
 
   const [scheme, setScheme] = useState<Scheme>(() => readScheme());
   const [toast, setToast] = useState<string | null>(null);
@@ -105,6 +112,13 @@ export function App() {
     else if (!reportOpen && dlg.open) dlg.close();
   }, [reportOpen]);
 
+  useEffect(() => {
+    const dlg = chainRef.current;
+    if (!dlg) return;
+    if (chainOpen && !dlg.open) dlg.showModal();
+    else if (!chainOpen && dlg.open) dlg.close();
+  }, [chainOpen]);
+
   const refreshRules = useCallback(async () => {
     const rs = await api.getRules();
     setRules(rs);
@@ -129,6 +143,17 @@ export function App() {
     const rep = await api.getReport();
     setReportData(rep);
     setReportOpen(true);
+  };
+
+  const handleVerifyChain = async () => {
+    const verified = await api.verifyAuditChain();
+    setChainData(verified);
+    setChainOpen(true);
+    notify(
+      verified.valid
+        ? `SHA-256 ledger verified (${verified.entry_count} blocks intact)`
+        : `Tamper alert at block #${verified.broken_at_seq}`,
+    );
   };
 
   const handleDownloadReport = () => {
@@ -164,6 +189,12 @@ export function App() {
       group: 'Action',
       label: 'Issue New Scoped JIT Access Ticket',
       run: () => setRequestOpen(true),
+    },
+    {
+      id: 'verify-chain',
+      group: 'Audit',
+      label: 'Verify SHA-256 Tamper-Evident Lease Audit Chain',
+      run: () => void handleVerifyChain(),
     },
     {
       id: 'export-report',
@@ -331,6 +362,58 @@ export function App() {
                 <RotateCcw size={13} /> Reset
               </button>
             </div>
+
+            {/* Tamper-Evident SHA-256 Hash-Chained Audit Ledger Card */}
+            {dashboard.audit_chain && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 6,
+                  background: 'var(--card-alt)',
+                  border: `1.5px solid ${dashboard.audit_chain.valid ? 'var(--border-strong)' : 'var(--crimson)'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span
+                    className={`tag ${dashboard.audit_chain.valid ? 'tag-emerald' : 'tag-crimson'}`}
+                  >
+                    <Link2 size={11} />{' '}
+                    {dashboard.audit_chain.valid
+                      ? `SHA-256 CHAIN · ${dashboard.audit_chain.entry_count} BLOCKS`
+                      : `CHAIN TAMPERED (#${dashboard.audit_chain.broken_at_seq})`}
+                  </span>
+                </div>
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: '0.69rem',
+                    color: 'var(--muted)',
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  HEAD #{dashboard.audit_chain.head_hash.slice(0, 14)}…
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ width: '100%', padding: '5px 8px', fontSize: '0.73rem' }}
+                  onClick={() => void handleVerifyChain()}
+                >
+                  <ShieldCheck size={13} /> Verify Cryptographic Chain
+                </button>
+              </div>
+            )}
           </aside>
 
           {/* Right Fluid Stage */}
@@ -737,6 +820,142 @@ export function App() {
                 : JSON.stringify(reportData.json_report, null, 2)
               : 'Generating report…'}
           </pre>
+        </div>
+      </dialog>
+
+      {/* Tamper-Evident SHA-256 Audit Chain Verification Modal */}
+      <dialog
+        ref={chainRef}
+        className="hg-dialog hg-dialog-wide"
+        aria-label="SHA-256 Tamper-Evident Lease Audit Chain"
+        onClose={() => setChainOpen(false)}
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <div
+          style={{
+            padding: '14px 18px',
+            borderBlockEnd: '1.5px solid var(--border-strong)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: '0.95rem' }}>
+                Tamper-Evident SHA-256 Lease Audit Chain
+              </strong>
+              {chainData && (
+                <span className={`tag ${chainData.valid ? 'tag-emerald' : 'tag-crimson'}`}>
+                  {chainData.valid
+                    ? `INTACT · ${chainData.entry_count} BLOCKS VERIFIED`
+                    : `BROKEN AT BLOCK #${chainData.broken_at_seq}`}
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 2 }}>
+              SHA256(seq | prev_hash | lease_id | action | actor | recorded_at | scope_digest |
+              note)
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn"
+            aria-label="Close audit chain modal"
+            onClick={() => setChainOpen(false)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div
+          style={{
+            padding: 16,
+            maxHeight: '64dvh',
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          {chainData?.failure_reason && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 4,
+                background: 'color-mix(in srgb, var(--crimson) 10%, var(--card-alt))',
+                border: '1px solid var(--crimson)',
+                color: 'var(--crimson)',
+                fontSize: '0.8rem',
+                fontWeight: 700,
+              }}
+            >
+              Tamper Detected: {chainData.failure_reason}
+            </div>
+          )}
+
+          {(chainData?.recent_blocks ?? []).map((blk) => (
+            <div
+              key={blk.seq}
+              style={{
+                padding: '10px 12px',
+                borderRadius: 4,
+                background: 'var(--card-alt)',
+                border: '1px solid var(--border-strong)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                fontSize: '0.76rem',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="tag mono">BLOCK #{blk.seq}</span>
+                  <span className="tag tag-indigo mono">{blk.lease_id}</span>
+                  <span className="tag tag-emerald mono">{blk.action.toUpperCase()}</span>
+                  <strong className="mono">{blk.actor}</strong>
+                </div>
+                <span className="mono tabular" style={{ color: 'var(--muted)', fontSize: '0.72rem' }}>
+                  {formatUtcClock(blk.recorded_at)} UTC
+                </span>
+              </div>
+
+              {blk.note && <div style={{ color: 'var(--muted)' }}>{blk.note}</div>}
+
+              <div
+                className="mono"
+                style={{
+                  fontSize: '0.69rem',
+                  color: 'var(--muted)',
+                  display: 'grid',
+                  gap: 2,
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                <div>
+                  <strong>PREV:</strong> {blk.prev_hash}
+                </div>
+                <div>
+                  <strong>HASH:</strong>{' '}
+                  <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>{blk.entry_hash}</span>
+                </div>
+                <div>
+                  <strong>SCOPE DIGEST:</strong> {blk.scope_digest}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       </dialog>
 

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import Base, RuleToggle, SessionLocal, engine, get_db
 from app.detections.engine import load_rules
+from app.leases.audit_chain import verify_audit_chain
 from app.leases.broker import (
     approve_lease,
     complete_retro_audit,
@@ -23,6 +24,8 @@ from app.service import (
     build_dashboard,
     build_governance_report,
     convert_role_to_zsp,
+    get_alert_webhook_preview,
+    get_lease_webhook_preview,
     ingest_raw_cloudtrail,
     list_rules_payload,
     load_scenario,
@@ -325,6 +328,27 @@ async def api_upload_events(
 @app.get("/api/v1/export/report")
 def api_export_report(db: Session = Depends(get_db)) -> dict[str, Any]:
     return build_governance_report(db)
+
+
+@app.get("/api/v1/audit/verify")
+def api_verify_audit_chain(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return verify_audit_chain(db)
+
+
+@app.get("/api/v1/leases/{lease_id}/webhook")
+def api_lease_webhook(lease_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return get_lease_webhook_preview(db, lease_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/alerts/{alert_id}/webhook")
+def api_alert_webhook(alert_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return get_alert_webhook_preview(db, alert_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
