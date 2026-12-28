@@ -2,8 +2,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -20,6 +21,7 @@ from app.leases.broker import (
     extend_lease,
     revoke_lease,
 )
+from app.security import AppSecHardeningMiddleware, read_upload_bounded
 from app.service import (
     build_dashboard,
     build_governance_report,
@@ -54,6 +56,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(AppSecHardeningMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -63,52 +66,69 @@ app.add_middleware(
 )
 
 
+def _effective_actor(request: Request, fallback: str, *, require_peer_role: bool = False) -> str:
+    role = getattr(request.state, "authenticated_role", None)
+    principal = getattr(request.state, "authenticated_principal", None)
+    if require_peer_role and role == "requester":
+        raise HTTPException(
+            status_code=403,
+            detail="Requester role cannot approve, deny, extend, or retro-audit leases",
+        )
+    return principal or fallback
+
+
 class LeaseRequestBody(BaseModel):
-    principal: str
-    role_name: str
-    role_arn: str | None = None
-    account_id: str = "111122223333"
-    tier: str = "tier0_prod"
-    ticket_id: str
-    reason: str = ""
-    duration_minutes: int = 60
-    allowed_actions: list[str] = Field(default_factory=list)
-    allowed_resources: list[str] = Field(default_factory=lambda: ["*"])
-    allowed_cidrs: list[str] = Field(default_factory=list)
+    principal: str = Field(min_length=3, max_length=160)
+    role_name: str = Field(min_length=2, max_length=128)
+    role_arn: str | None = Field(default=None, max_length=256)
+    account_id: str = Field(default="111122223333", min_length=12, max_length=12)
+    tier: str = Field(default="tier0_prod", max_length=32)
+    ticket_id: str = Field(min_length=3, max_length=64)
+    reason: str = Field(default="", max_length=1000)
+    duration_minutes: int = Field(default=60, ge=5, le=240)
+    allowed_actions: list[str] = Field(default_factory=list, max_length=50)
+    allowed_resources: list[str] = Field(default_factory=lambda: ["*"], max_length=50)
+    allowed_cidrs: list[str] = Field(default_factory=list, max_length=20)
     require_mfa: bool = True
     is_break_glass: bool = False
 
 
 class LeaseExtendBody(BaseModel):
-    approver: str
-    extend_minutes: int = 15
-    reason: str = "Incident remediation extending past initial TTL"
+    approver: str = Field(min_length=3, max_length=160)
+    extend_minutes: int = Field(default=15, ge=5, le=60)
+    reason: str = Field(default="Incident remediation extending past initial TTL", max_length=500)
 
 
 class LeaseRetroAuditBody(BaseModel):
-    reviewer: str
-    notes: str = "Verified Flight Recorder call log against SEV-1 incident timeline"
+    reviewer: str = Field(min_length=3, max_length=160)
+    notes: str = Field(
+        default="Verified Flight Recorder call log against SEV-1 incident timeline",
+        max_length=2000,
+    )
 
 
 class LeaseApproveBody(BaseModel):
-    approver: str
+    approver: str = Field(min_length=3, max_length=160)
 
 
 class LeaseDenyBody(BaseModel):
-    reviewer: str = "sec.reviewer@acme.io"
-    reason: str = "Scope exceeds ticket justification"
+    reviewer: str = Field(default="sec.reviewer@acme.io", min_length=3, max_length=160)
+    reason: str = Field(default="Scope exceeds ticket justification", max_length=1000)
 
 
 class LeaseRevokeBody(BaseModel):
-    actor: str = "soc.oncall@acme.io"
-    reason: str = "Emergency SOC kill-switch — invalidating active STS tokens"
+    actor: str = Field(default="soc.oncall@acme.io", min_length=3, max_length=160)
+    reason: str = Field(
+        default="Emergency SOC kill-switch — invalidating active STS tokens",
+        max_length=1000,
+    )
 
 
 class AlertTriageBody(BaseModel):
-    status: str | None = None
-    analyst_notes: str | None = None
+    status: str | None = Field(default=None, max_length=32)
+    analyst_notes: str | None = Field(default=None, max_length=4000)
     execute_kill_switch: bool = False
-    actor: str = "soc.oncall@acme.io"
+    actor: str = Field(default="soc.oncall@acme.io", min_length=3, max_length=160)
 
 
 class RuleToggleBody(BaseModel):
@@ -148,12 +168,15 @@ def api_reset_scenario(slug: str, db: Session = Depends(get_db)) -> dict[str, An
 
 
 @app.post("/api/v1/leases")
-def api_create_lease(payload: LeaseRequestBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+def api_create_lease(
+    payload: LeaseRequestBody, request: Request, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    effective_requester = getattr(request.state, "authenticated_principal", None) or payload.principal
     role_arn = payload.role_arn or f"arn:aws:iam::{payload.account_id}:role/{payload.role_name}"
     try:
         create_lease_request(
             db,
-            principal=payload.principal,
+            principal=effective_requester,
             role_name=payload.role_name,
             role_arn=role_arn,
             account_id=payload.account_id,
@@ -176,10 +199,11 @@ def api_create_lease(payload: LeaseRequestBody, db: Session = Depends(get_db)) -
 
 @app.post("/api/v1/leases/{lease_id}/approve")
 def api_approve_lease(
-    lease_id: str, payload: LeaseApproveBody, db: Session = Depends(get_db)
+    lease_id: str, payload: LeaseApproveBody, request: Request, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
+    approver = _effective_actor(request, payload.approver, require_peer_role=True)
     try:
-        approve_lease(db, lease_id=lease_id, approver=payload.approver)
+        approve_lease(db, lease_id=lease_id, approver=approver)
         reevaluate_all_activities(db)
         return build_dashboard(db)
     except KeyError as exc:
@@ -190,10 +214,14 @@ def api_approve_lease(
 
 @app.post("/api/v1/leases/{lease_id}/deny")
 def api_deny_lease(
-    lease_id: str, payload: LeaseDenyBody = Body(default=LeaseDenyBody()), db: Session = Depends(get_db)
+    lease_id: str,
+    request: Request,
+    payload: LeaseDenyBody = Body(default=LeaseDenyBody()),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    reviewer = _effective_actor(request, payload.reviewer, require_peer_role=True)
     try:
-        deny_lease(db, lease_id=lease_id, reviewer=payload.reviewer, reason=payload.reason)
+        deny_lease(db, lease_id=lease_id, reviewer=reviewer, reason=payload.reason)
         return build_dashboard(db)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -203,10 +231,14 @@ def api_deny_lease(
 
 @app.post("/api/v1/leases/{lease_id}/revoke")
 def api_revoke_lease(
-    lease_id: str, payload: LeaseRevokeBody = Body(default=LeaseRevokeBody()), db: Session = Depends(get_db)
+    lease_id: str,
+    request: Request,
+    payload: LeaseRevokeBody = Body(default=LeaseRevokeBody()),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    actor = _effective_actor(request, payload.actor)
     try:
-        revoke_lease(db, lease_id=lease_id, actor=payload.actor, reason=payload.reason)
+        revoke_lease(db, lease_id=lease_id, actor=actor, reason=payload.reason)
         reevaluate_all_activities(db)
         return build_dashboard(db)
     except KeyError as exc:
@@ -217,13 +249,14 @@ def api_revoke_lease(
 
 @app.post("/api/v1/leases/{lease_id}/extend")
 def api_extend_lease(
-    lease_id: str, payload: LeaseExtendBody, db: Session = Depends(get_db)
+    lease_id: str, payload: LeaseExtendBody, request: Request, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
+    approver = _effective_actor(request, payload.approver, require_peer_role=True)
     try:
         extend_lease(
             db,
             lease_id=lease_id,
-            approver=payload.approver,
+            approver=approver,
             extend_minutes=payload.extend_minutes,
             reason=payload.reason,
         )
@@ -237,13 +270,14 @@ def api_extend_lease(
 
 @app.post("/api/v1/leases/{lease_id}/retro-audit")
 def api_retro_audit_lease(
-    lease_id: str, payload: LeaseRetroAuditBody, db: Session = Depends(get_db)
+    lease_id: str, payload: LeaseRetroAuditBody, request: Request, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
+    reviewer = _effective_actor(request, payload.reviewer, require_peer_role=True)
     try:
         complete_retro_audit(
             db,
             lease_id=lease_id,
-            reviewer=payload.reviewer,
+            reviewer=reviewer,
             notes=payload.notes,
         )
         return build_dashboard(db)
@@ -315,9 +349,7 @@ def api_ingest_events(payload: CloudTrailIngestBody, db: Session = Depends(get_d
 async def api_upload_events(
     file: UploadFile = File(...), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
-    raw_bytes = await file.read()
-    if len(raw_bytes) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"Exceeds {settings.max_upload_mb} MB limit")
+    raw_bytes = await read_upload_bounded(file, settings.max_upload_mb * 1024 * 1024)
     try:
         stats = ingest_raw_cloudtrail(db, raw_bytes.decode("utf-8"))
         return {**stats, "dashboard": build_dashboard(db)}
@@ -353,4 +385,19 @@ def api_alert_webhook(alert_id: int, db: Session = Depends(get_db)) -> dict[str,
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 if FRONTEND_DIST.is_dir():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    resolved_dist = FRONTEND_DIST.resolve()
+    assets_dir = resolved_dist / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> FileResponse:
+        if full_path:
+            candidate = (resolved_dist / full_path).resolve()
+            if (
+                candidate.is_relative_to(resolved_dist)
+                and candidate.is_file()
+                and not any(p.startswith(".") for p in candidate.relative_to(resolved_dist).parts)
+            ):
+                return FileResponse(candidate)
+        return FileResponse(resolved_dist / "index.html")

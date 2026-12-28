@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from app.security import safe_cli_token
+
 
 def _iso_z(dt: datetime) -> str:
     if dt.tzinfo is None:
@@ -161,10 +163,10 @@ def build_assume_role_cli(
     compact_policy = json.dumps(session_policy, separators=(",", ":"))
     safe_session = f"{lease_id}-{principal.split('@')[0]}"[:64]
     return (
-        f"aws sts assume-role --role-arn {role_arn} "
-        f"--role-session-name {safe_session} "
+        f"aws sts assume-role --role-arn {safe_cli_token(role_arn)} "
+        f"--role-session-name {safe_cli_token(safe_session)} "
         f"--duration-seconds {duration_sec} "
-        f"--policy '{compact_policy}'"
+        f"--policy {safe_cli_token(compact_policy)}"
     )
 
 
@@ -173,7 +175,7 @@ def build_kill_switch_cli(*, role_name: str, lease_id: str, revoke_policy: dict[
 
     compact = json.dumps(revoke_policy, separators=(",", ":"))
     return (
-        f"aws iam put-role-policy --role-name {role_name} "
-        f"--policy-name HourglassRevoke-{lease_id} "
-        f"--policy-document '{compact}'"
+        f"aws iam put-role-policy --role-name {safe_cli_token(role_name)} "
+        f"--policy-name {safe_cli_token(f'HourglassRevoke-{lease_id}')} "
+        f"--policy-document {safe_cli_token(compact)}"
     )

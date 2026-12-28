@@ -13,19 +13,32 @@ import json
 import time
 from typing import Any
 
+from app.config import settings
+
 DEMO_WEBHOOK_SECRET = "hg_whsec_local_portfolio_signing_key_v1"
+
+
+def _resolve_webhook_secret(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    if settings.webhook_secret.strip():
+        return settings.webhook_secret.strip()
+    if settings.env.lower() == "production":
+        raise RuntimeError("HOURGLASS_WEBHOOK_SECRET must be set in production mode")
+    return DEMO_WEBHOOK_SECRET
 
 
 def sign_webhook_payload(
     payload: dict[str, Any],
     *,
-    secret: str = DEMO_WEBHOOK_SECRET,
+    secret: str | None = None,
     timestamp: int | None = None,
 ) -> dict[str, Any]:
+    resolved_secret = _resolve_webhook_secret(secret)
     ts = int(timestamp if timestamp is not None else time.time())
     canonical_body = json.dumps(payload, separators=(",", ":"), sort_keys=False)
     base_string = f"v0:{ts}:{canonical_body}".encode()
-    digest = hmac.new(secret.encode("utf-8"), base_string, hashlib.sha256).hexdigest()
+    digest = hmac.new(resolved_secret.encode(), base_string, hashlib.sha256).hexdigest()
     signature = f"v0={digest}"
     return {
         "headers": {
@@ -44,15 +57,16 @@ def verify_webhook_signature(
     raw_body: str,
     timestamp: int,
     signature: str,
-    secret: str = DEMO_WEBHOOK_SECRET,
+    secret: str | None = None,
     now_epoch: int | None = None,
     max_skew_seconds: int = 300,
 ) -> tuple[bool, str]:
+    resolved_secret = _resolve_webhook_secret(secret)
     ref = int(now_epoch if now_epoch is not None else time.time())
     if abs(ref - int(timestamp)) > max_skew_seconds:
         return False, f"Timestamp skew {abs(ref - int(timestamp))}s exceeds {max_skew_seconds}s replay window"
     expected_digest = hmac.new(
-        secret.encode("utf-8"),
+        resolved_secret.encode(),
         f"v0:{timestamp}:{raw_body}".encode(),
         hashlib.sha256,
     ).hexdigest()
