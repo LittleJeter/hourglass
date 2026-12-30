@@ -1,5 +1,7 @@
 # Hourglass
 
+[![CI](https://github.com/LittleJeter/hourglass/actions/workflows/ci.yml/badge.svg)](https://github.com/LittleJeter/hourglass/actions/workflows/ci.yml)
+
 **Just-in-Time (JIT) cloud privilege broker and temporal SOC drift monitor — brokers dual-control time-boxed AWS access leases, reconciles CloudTrail API calls against active lease windows and scopes, and invalidates lingering STS tokens when sessions drift out of bounds.**
 
 Static IAM analyzers tell you who *could* escalate privileges, and SIEMs alert on noisy IAM mutations—but neither tells a SOC analyst whether a `kms:Decrypt` or `rds:CreateDBSnapshot` call at `15:23 UTC` was covered by an approved 60-minute incident lease or executed **23 minutes after that lease expired**. **Hourglass** closes the temporal privilege gap:
